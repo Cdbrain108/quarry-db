@@ -2,6 +2,30 @@
 
 DB Agent is a Streamlit chat app for SQLite and Supabase PostgreSQL. Describe a task in plain English, explore tables and query results, and review destructive changes before they run.
 
+## Deploy on Streamlit Community Cloud
+
+1. From [share.streamlit.io](https://share.streamlit.io), create an app with repository `Cdbrain108/quarry-db`, branch `main`, and main file path `app.py`. The branch on GitHub must contain `app.py` and `requirements.txt`.
+2. In **Advanced settings**, select **Python 3.12** and deploy. With no secrets, the SQLite sample database and sales report work immediately.
+3. To connect a model and Supabase, set **App settings → Sharing** to **Only specific people can view this app** before adding live credentials. Viewers share the configured database access and model quota. In **App settings → Secrets**, paste the following as top-level TOML keys, substituting your own values:
+
+   ```toml
+   LLM_PROVIDER = "gemini"
+   GEMINI_API_KEY = "your-gemini-api-key"
+
+   # Optional Groq fallback (enable both lines together).
+   # LLM_FALLBACK_PROVIDERS = "groq"
+   # GROQ_API_KEY = "your-groq-api-key"
+
+   # Optional Supabase connection (enable all three lines together).
+   # DATABASE_URL = "postgresql://<role>.<project-ref>:<encoded-password>@<session-pooler-host>:5432/postgres?sslmode=require"
+   # DB_SCHEMA = "agent_data"
+   # DB_MODE = "readwrite"
+   ```
+
+4. Reboot the app from its menu. Verify **Load sample database → Run sample sales report**, then send a chat request. If you enabled Supabase, select **Supabase (cloud)** and check the access badge and tables. See [Supabase setup](SUPABASE_SETUP.md) for the correct pooler and grants.
+
+Streamlit's local filesystem is ephemeral. SQLite files, backups, and chat history can disappear when the app restarts or redeploys. Use Supabase for persistent data. Keep `.env` and `.streamlit/secrets.toml` out of Git.
+
 ## Run locally
 
 Python 3.12 is recommended. In PowerShell, from this directory:
@@ -61,6 +85,7 @@ The sandbox checks syntax, schema compatibility, constraints, execution time, an
 ## Tests
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 

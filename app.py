@@ -14,7 +14,7 @@ from ui.styles import MARK, apply_styles, brand, panel_heading, welcome
 st.set_page_config(page_title="DB Agent · SQL Workspace", page_icon=":material/database:", layout="wide")
 
 
-@st.cache_resource
+@st.cache_resource(scope="session", show_spinner=False)
 def load_graph():
     cleanup_stale_sandboxes()
     return build_graph(InMemorySaver())
@@ -55,7 +55,7 @@ def pick_source(graph, *, locked: bool, supabase_ready: bool) -> None:
              on_change=apply_source if supabase_ready else None)
     if not supabase_ready:
         with st.container(key="source-note"):
-            st.caption("SQLite is available. Configure DATABASE_URL to enable Supabase.")
+            st.caption("Configure DATABASE_URL in Streamlit Secrets or .env to enable Supabase.")
 
 
 def start_new_chat(graph) -> None:

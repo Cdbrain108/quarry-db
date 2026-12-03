@@ -2,73 +2,20 @@
 
 DB Agent can use this Supabase PostgreSQL source alongside its default SQLite workspace.
 
-The password is deliberately not stored in this repository. It lives only in
-`.env` (git-ignored) or in Streamlit Cloud **Secrets**.
+## Set up the database connection
 
-## Connection values
+1. Create the schema in Supabase's SQL Editor: `CREATE SCHEMA IF NOT EXISTS agent_data;`.
+2. Use a dedicated login scoped to `agent_data`. Grant `USAGE` and the table privileges the app needs. For full read/write mode, also grant `CREATE` on the schema. The role must own tables it needs to alter or drop.
+3. In your Supabase project, open **Connect** and copy the **Session pooler** URI. It uses IPv4 and port `5432`, which works on Streamlit Community Cloud without access to the direct IPv6 endpoint. Keep `sslmode=require` in the URI.
+4. Set `DATABASE_URL` to the URI, `DB_SCHEMA=agent_data`, and `DB_MODE=readwrite`. Use `.env` locally and top-level [Streamlit Secrets](README.md#deploy-on-streamlit-community-cloud) when hosted. Set `DB_MODE=read` to restrict the app to browsing and queries.
 
-| Field | Value |
-| --- | --- |
-| Provider | Supabase (managed PostgreSQL) |
-| Host | `aws-0-ap-southeast-1.pooler.supabase.com` |
-| Port | `5432` |
-| Database | `postgres` |
-| User | `postgres.rampmmsdcaszwdiwrzgu` |
-| Project ref | `rampmmsdcaszwdiwrzgu` |
-| Region | `ap-southeast-1` (Southeast Asia) |
-| Pooling | Shared pooler, **session mode** (IPv4 proxied for free) |
-| Schema | `agent_data` |
-| Mode | `readwrite` |
-| SSL | required (`sslmode=require`) |
-
-Session mode is used because the direct connection (`db.<ref>.supabase.co`) is
-IPv6-only on the free plan. The transaction pooler (port 6543) is not used
-because it does not support prepared statements.
-
-## Connection string
+The URI has this form:
 
 ```
-postgresql://postgres.rampmmsdcaszwdiwrzgu:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+postgresql://<role>.<project-ref>:<encoded-password>@<session-pooler-host>:5432/postgres?sslmode=require
 ```
 
-The username must keep the `.<project-ref>` suffix. Without it the pooler cannot
-identify the project and returns `FATAL: (ENOIDENTIFIER) no tenant identifier provided`.
-
-If the password contains `@`, `#`, `&`, `?` or a space, percent-encode them:
-`@` → `%40`, `#` → `%23`, `&` → `%26`, `?` → `%3F`, space → `%20`.
-
-## Setup steps completed
-
-1. ✅ Supabase project created.
-2. ✅ Working schema created in the SQL Editor:
-
-   ```sql
-   create schema if not exists agent_data;
-   ```
-
-3. ✅ **Connect → Direct Connection string → Session pooler → URI** copied.
-4. ✅ Password written to `.env`, percent-encoded (`%` → `%25`, `@` → `%40`).
-5. ✅ Checker run — result on 2026-12-03:
-
-   ```
-   Connected as: postgres
-   Database:      postgres
-   PostgreSQL:    17.12
-   SSL:           yes
-   Tables:        0
-   Read access:   yes
-   Write access:  yes
-   Warning:       Schema `agent_data` exists but has no tables yet.
-   ```
-
-   The schema is empty because no tables have been created yet. That is expected
-   at this stage and is reported as a warning, not an error.
-
-### Last check output
-
-```
-URL: postgres.rampmmsdcaszwdiwrzgu:***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require
-```
+Keep the `.<project-ref>` suffix on the login so the pooler can identify your project. Percent-encode special characters in the password once: for example, `@` → `%40`, `%` → `%25`, and space → `%20`.
 
 ## Verifying the connection
 
@@ -100,18 +47,3 @@ The explorer caches Supabase schema and connection status for up to 15 seconds a
 Write previews support ordinary managed tables. Custom triggers, rewrite rules, partitioned or foreign tables, inheritance, and foreign keys with cross-schema references or automatic update/delete actions require a different preview strategy. The app restricts generated SQL to `agent_data` and supports `DB_MODE=read` for a query-only deployment.
 
 Recovery depends on your Supabase plan's backups or point-in-time recovery. DB Agent saves local backups for SQLite only.
-
-## Deploying
-
-For a shared deployment, use a dedicated login scoped to `agent_data`. Grant `USAGE` and the table privileges the app needs. Grant `CREATE` on that schema if the agent should create tables or indexes. Use that role as the owner of tables it needs to alter or drop.
-
-Local `.env` is for development. On Streamlit Community Cloud, add the same keys
-under **App settings → Secrets**:
-
-```toml
-DATABASE_URL = "postgresql://postgres.rampmmsdcaszwdiwrzgu:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
-DB_SCHEMA = "agent_data"
-DB_MODE = "readwrite"
-```
-
-`.streamlit/secrets.toml` is already listed in `.gitignore`.

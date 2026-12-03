@@ -35,19 +35,20 @@ def get_llm(route: str | None = None):
     route = route or config.LLM_PROVIDER
     provider = "mistral" if route == "mistral-alternate" else route
     if provider not in PROVIDERS:
-        raise ModelError(f"Set LLM_PROVIDER in .env to one of: {', '.join(PROVIDERS)}.")
+        raise ModelError(f"Set LLM_PROVIDER to one of: {', '.join(PROVIDERS)}.")
     key_name = key_name_for_route(route)
     _, url = PROVIDERS[provider]
     api_key = os.getenv(key_name)
     if not api_key:
-        raise ModelError(f"Set {key_name} in .env and restart the app to connect the model.")
+        raise ModelError(f"Set `{key_name}` in Streamlit Secrets or `.env` and restart the app. "
+                         "You can still browse databases or run the SQLite sample report.")
     if provider in {"agentrouter", "openai", "openai-compatible"}:
         url = os.getenv("LLM_BASE_URL") or url
     if provider == "openai-compatible" and not url:
-        raise ModelError("Set LLM_BASE_URL to your provider's API endpoint in .env.")
+        raise ModelError("Set LLM_BASE_URL to your provider's API endpoint.")
     model = config.LLM_MODEL if provider == config.LLM_PROVIDER else config.DEFAULT_LLM_MODELS[provider]
     if not model:
-        raise ModelError("Set LLM_MODEL to a model supported by your provider in .env.")
+        raise ModelError("Set LLM_MODEL to a model supported by your provider.")
     method = os.getenv("LLM_STRUCTURED_METHOD", "json_mode")
     if method not in {"json_mode", "json_schema", "function_calling"}:
         raise ModelError("Set LLM_STRUCTURED_METHOD to json_mode, json_schema, or function_calling.")
@@ -95,7 +96,7 @@ def invoke_structured(llm, schema, instructions: str, context: dict, calls: int,
             return None, calls, MODEL_LIMIT_ERROR, preferred
         if error.startswith(MODEL_AUTH_ERROR):
             key_name = key_name_for_route(route)
-            error += (f" Check `{key_name}` and `LLM_PROVIDER` in `.env`, then restart the app. "
+            error += (f" Check `{key_name}` and `LLM_PROVIDER` in Streamlit Secrets or `.env`, then restart the app. "
                       "You can still use Show tables or browse the database in the explorer.")
         errors.append(error)
     if len(errors) == 1:
@@ -129,7 +130,7 @@ def invoke_on_route(model, schema, system: str, body: str, calls: int, *, has_fa
             if code == 402:
                 return None, calls, "The model provider returned HTTP 402 (Payment Required). Check the API account's plan or billing."
             if code == 404:
-                return None, calls, "The model isn't available at this endpoint. Check LLM_MODEL and LLM_BASE_URL in .env."
+                return None, calls, "The model isn't available at this endpoint. Check LLM_MODEL and LLM_BASE_URL."
             if code is not None and code < 500 and code not in {408, 429}:
                 return None, calls, f"The model gateway rejected the request (HTTP {code}). Check the model and structured-output settings."
             if has_fallback or api_retries >= 2:
