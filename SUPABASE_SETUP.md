@@ -7,7 +7,7 @@ DB Agent can use this Supabase PostgreSQL source alongside its default SQLite wo
 1. Create the schema in Supabase's SQL Editor: `CREATE SCHEMA IF NOT EXISTS agent_data;`.
 2. Use a dedicated login scoped to `agent_data`. Grant `USAGE` and the table privileges the app needs. For full read/write mode, also grant `CREATE` on the schema. The role must own tables it needs to alter or drop.
 3. In your Supabase project, open **Connect** and copy the **Session pooler** URI. It uses IPv4 and port `5432`, which works on Streamlit Community Cloud without access to the direct IPv6 endpoint. Keep `sslmode=require` in the URI.
-4. Set `DATABASE_URL` to the URI, `DB_SCHEMA=agent_data`, and `DB_MODE=readwrite`. Use `.env` locally and top-level [Streamlit Secrets](README.md#deploy-on-streamlit-community-cloud) when hosted. Set `DB_MODE=read` to restrict the app to browsing and queries.
+4. Set `DATABASE_URL` to the URI, `DB_SCHEMA=agent_data`, and `DB_MODE=readwrite`. Use `.env` locally and top-level [Streamlit Secrets](SETUP.md#deploy-on-streamlit-community-cloud) when hosted. Set `DB_MODE=read` to restrict the app to browsing and queries.
 
 The URI has this form:
 
