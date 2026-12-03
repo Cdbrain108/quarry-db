@@ -6,8 +6,17 @@ from agent.schemas import SqlResult
 
 def generate_sql(state, llm):
     instructions = prompts.POSTGRES_SQL if state.get("backend") == "postgres" else prompts.SQL
+    instructions += (
+        "\nGenerate statements only for 'step'. Use the overall request and chat history for details of that step. "
+        "The schema already reflects completed steps. Do not generate statements for completed or remaining steps."
+    )
+    plan = state["plan"]
+    step_index = state["step_index"]
     result, calls, error, route = invoke_structured(llm, SqlResult, instructions, {
-        "request": state["user_request"], "step": state["plan"][state["step_index"]],
+        "step": plan[step_index],
+        "completed_steps": [step["description"] for step in plan[:step_index]],
+        "remaining_steps": [step["description"] for step in plan[step_index + 1:]],
+        "request": state["user_request"],
         "schema": state["schema"], "clarifications": state["clarifications"],
         "recent_messages": state.get("messages", []), "prior_sql": state["current_sql"],
         "error": state["last_error"], "attempt": state["attempts"] + 1,

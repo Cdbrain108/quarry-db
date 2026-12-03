@@ -48,7 +48,12 @@ def test_create_insert_read(school, run_graph):
     assert pending is None and state["status"] == "done"
     assert state["results"]["rows"] == [["Biology"], ["Algebra"]]
     assert state["changed_tables"] == {"courses": "new"} and row_count(school, "courses") == 2
-    assert "courses" in [body["schema"] for schema, body in fake.calls if schema is SqlResult][1]
+    create, insert, read = [body for schema, body in fake.calls if schema is SqlResult]
+    assert create["step"]["description"] == "Create courses" and create["completed_steps"] == []
+    assert create["remaining_steps"] == ["Insert data", "Read courses"]
+    assert insert["completed_steps"] == ["Create courses"] and "courses" in insert["schema"]
+    assert insert["remaining_steps"] == ["Read courses"]
+    assert read["completed_steps"] == ["Create courses", "Insert data"] and read["remaining_steps"] == []
     assert not list(config.SANDBOX_DIR.glob("*.db"))
 
 
