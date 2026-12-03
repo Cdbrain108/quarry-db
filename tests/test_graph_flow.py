@@ -152,6 +152,8 @@ def test_create_database_can_replace_a_pending_read(school, run_graph):
 
 @pytest.mark.parametrize("request_text", [
     "create a database named School",
+    'Can you create a database named "School"',
+    'Could you please create an empty database called "School"?',
     "Just create an empty database called School",
     "create a db named School only",
     "create a database named School, no tables or rows",

@@ -267,7 +267,9 @@ def test_supabase_table_question_uses_trusted_schema_without_generated_sql(remot
     assert len(connections) == 1 and connections[0].readonly
 
 
-@pytest.mark.parametrize("request_text", ["create a database named School", "create a db only"])
+@pytest.mark.parametrize("request_text", [
+    "create a database named School", 'Can you create a database named "School"', "create a db only",
+])
 def test_supabase_create_database_explains_source_choices(remote, scripted_model, request_text):
     _, connections = remote
     model = scripted_model([])
@@ -322,7 +324,7 @@ def test_ui_explores_supabase_and_keeps_source_locked_at_approval(remote, script
         assert not page.exception and page.dataframe[0].value["id"].tolist() == [1, 2, 3]
         assert page.session_state.last_run["sql"] == ["SELECT id FROM students"]
 
-        page.chat_input[0].set_value("Create a database named School").run()
+        page.chat_input[0].set_value('Can you create a database named "School"').run()
         assert not page.exception and page.session_state.pending_interrupt is None
         blocked = page.session_state.messages[-1]
         assert "SQLite (local)" in blocked["content"] and not blocked["sql"]

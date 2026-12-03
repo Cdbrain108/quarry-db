@@ -14,7 +14,8 @@ BULK_DROP_COMMAND = re.compile(
 GREETINGS = re.compile(r"(?:hi|hello|hey|good (?:morning|afternoon|evening))[.!?]*", re.IGNORECASE)
 IDENTITY = re.compile(r"(?:who are you|what are you)[.!?]*", re.IGNORECASE)
 CREATE_DATABASE = re.compile(
-    r"(?:(?:yes|yeah|yep|sure|please)[,\s]+)*(?:(?:just|only)\s+)?create\s+"
+    r"(?:(?:yes|yeah|yep|sure|please|(?:can|could|would)\s+you)[,\s]+)*"
+    r"(?:(?:just|only)\s+)?create\s+"
     r"(?:(?:just|only)\s+)?(?:an?\s+)?(?:new\s+)?(?:empty\s+)?(?:sqlite\s+)?"
     r"(?:database|db)(?=\s|[.!?]|$)", re.IGNORECASE,
 )
