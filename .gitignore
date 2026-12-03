@@ -1,0 +1,6 @@
+.env
+.venv/
+workspace/
+__pycache__/
+.pytest_cache/
+.streamlit/secrets.toml
