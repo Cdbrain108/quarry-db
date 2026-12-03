@@ -223,5 +223,7 @@ def finish_turn(state: dict) -> None:
         session.last_run = {"database": state.get("target_db"), "request": state["user_request"],
                             "result": state.get("results"), "sql": sql, "status": state["status"],
                             "changed_tables": state.get("changed_tables", {})}
+    elif state.get("db_action") == "create":
+        session.last_run = None
     if success and state.get("risk") in {"write", "destructive"} and state.get("results"):
         session.notice = f"Changes applied to {state['target_db']}"

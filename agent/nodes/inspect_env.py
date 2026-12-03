@@ -2,6 +2,7 @@ import re
 from sqlite3 import Error as SQLiteError
 
 import config
+from agent.nodes.intent import parse_create_database
 from db.backends import get_backend
 from db.backends.base import BackendError
 from db.backends.sqlite_backend import SQLiteBackend
@@ -9,11 +10,20 @@ from db.manager import clean_identifier
 
 
 DROP_SELECTION = "choose_drop_database"
+READ_ACTION_ERROR = "This data question needs an existing database to read from."
 list_databases = SQLiteBackend().list_databases
 
 
 def inspect_postgres(state, backend):
-    if state["db_action"] in {"create", "drop", "drop_multiple"}:
+    if state["db_action"] == "create":
+        return {
+            "status": "failed",
+            "last_error": (
+                "Supabase connects to a fixed database. To create a separate database, switch to **SQLite (local)** "
+                "and repeat your request."
+            ),
+        }
+    if state["db_action"] in {"drop", "drop_multiple"}:
         return {"status": "failed", "last_error": "Supabase connects to a fixed database. You can manage tables in agent_data."}
     try:
         available = backend.list_databases()
@@ -56,10 +66,18 @@ def answer_target(state, available, requested, action):
     if state["env_status"] == "ok" or not state["clarifications"]:
         return requested, action
     answer = state["clarifications"][-1].strip().strip(".?!").strip()
-    if re.fullmatch(r"(?:yes[, ]+)?(?:use(?: it| existing)?|use as.is|use it as.is)", answer, re.I) and requested in available:
+    creation = parse_create_database(answer)
+    if creation:
+        name, _ = creation
+        return clean_identifier(name) if name else requested, "create"
+    if re.fullmatch(r"(?:yes|yeah|yep|sure|ok(?:ay)?)", answer, re.IGNORECASE):
+        return requested, action
+    answer = re.sub(r"^(?:yes|yeah|yep|sure)[,\s]+", "", answer, flags=re.IGNORECASE)
+    if re.fullmatch(r"use(?: it|(?: the)? existing(?: database| one)?)?(?: as[ -]is)?", answer, re.I) and requested in available:
         return requested, "use"
-    if re.fullmatch(r"(?:yes[, ]+)?(?:create|create it)", answer, re.I) and requested:
+    if re.fullmatch(r"(?:create|create it)", answer, re.I) and requested:
         return requested, "create"
+    answer = re.sub(r"^use (?:the )?existing (?:database )?", "use ", answer, flags=re.IGNORECASE)
     match = re.fullmatch(r"(?:(create|use|drop|call it|name it)\s+)?(?:a\s+database\s+called\s+)?[`\"']?([^`\"']+)[`\"']?", answer, re.I)
     if not match:
         return requested, action
@@ -75,6 +93,9 @@ def answer_target(state, available, requested, action):
 
 
 def inspect_env(state):
+    read_only = state["intent"] == "data_question"
+    if read_only and state["db_action"] in {"create", "drop", "drop_multiple"}:
+        return {"status": "failed", "last_error": READ_ACTION_ERROR}
     backend = get_backend(state.get("backend", "sqlite"))
     if backend.dialect == "postgres":
         return inspect_postgres(state, backend)
@@ -95,6 +116,8 @@ def inspect_env(state):
         if raw and state["env_status"] != "invalid_name":
             requested = clean_identifier(raw)
         requested, action = answer_target(state, available, requested, action)
+        if read_only and (action in {"create", "drop"} or (action != "list_tables" and not available)):
+            return {**updates, "status": "failed", "last_error": READ_ACTION_ERROR}
         target = requested or (state["active_db"] if state["active_db"] in available else None)
         if not target and len(available) == 1:
             target = available[0]
@@ -105,13 +128,16 @@ def inspect_env(state):
             if not requested:
                 problem, question = "missing_new_db_name", "What would you like to name the new database?"
             elif requested in available:
-                problem, question = "db_exists", f"Database `{requested}` already exists. Use it, or choose a different name?"
+                problem = "db_exists"
+                question = f"Database `{requested}` already exists. Reply **use it** to continue there, or enter a new database name."
         elif not available and not requested:
             problem, question = "no_database", "There’s no database yet. What would you like to name the new one?"
         elif not target:
             problem, question = "many_databases", f"Which database should I use? Available: {', '.join(available)}."
         elif target not in available:
             options = f" Existing databases: {', '.join(available)}." if available else ""
+            if read_only:
+                return {**updates, "status": "failed", "last_error": f"`{target}` doesn't exist.{options}"}
             problem, question = "db_missing", f"`{target}` doesn't exist. Should I create it, or use a different one?{options}"
         elif action != "drop":
             updates["schema"] = backend.get_schema(target)
@@ -124,4 +150,11 @@ def inspect_env(state):
         updates.update(env_status=problem, questions=[question])
         if state["clarify_rounds"] >= config.MAX_CLARIFY_ROUNDS:
             updates.update(status="failed", last_error=f"Database details are still missing. {question}")
+    elif (state["env_status"] in {"missing_new_db_name", "db_exists", "invalid_name"}
+          and state["clarifications"] and parse_create_database(state["user_request"])):
+        # Forward table or row instructions from naming replies to the planner.
+        updates["clarifications"] = [
+            answer for answer in state["clarifications"]
+            if (creation := parse_create_database(answer)) and creation[1]
+        ]
     return updates

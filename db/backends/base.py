@@ -15,6 +15,7 @@ class PreviewContext:
     path: str | None = None
     source_fingerprint: str | None = None
     risk: str = "read"
+    expected_insert_count: int | None = None
 
 
 class DatabaseBackend(Protocol):

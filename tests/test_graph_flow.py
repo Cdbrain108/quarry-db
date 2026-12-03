@@ -6,15 +6,20 @@ from langgraph.types import Command
 
 import config
 from agent.graph import build_graph, pending_interrupt, thread_config
-from agent.schemas import IntentResult, PlanResult, SqlResult, Step
+from agent.schemas import IntentResult, PlanResult, SqlResult, Step, WriteAction
 from agent.state import new_turn_state
 from db.inspector import get_schema, row_count
 from db.manager import create_database, list_databases
 
 
-def plan(*descriptions):
-    return PlanResult(steps=[Step(id=index, kind="sql", description=description)
-                             for index, description in enumerate(descriptions, 1)])
+def plan(*specs):
+    steps = []
+    for index, spec in enumerate(specs, 1):
+        description, *writes = (spec,) if isinstance(spec, str) else spec
+        steps.append(Step(id=index, kind="sql", description=description, write_actions=[
+            WriteAction(operation=operation, object_name=name) for operation, name in writes
+        ]))
+    return PlanResult(steps=steps)
 
 
 def sql(*statements):
@@ -40,7 +45,8 @@ def run_graph(scripted_model):
 
 def test_create_insert_read(school, run_graph):
     _, state, pending, fake = run_graph([
-        IntentResult(intent="db_task"), plan("Create courses", "Insert data", "Read courses"),
+        IntentResult(intent="db_task"),
+        plan(("Create courses", ("CREATE TABLE", "courses")), ("Insert data", ("INSERT", "courses")), "Read courses"),
         sql("CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT)"),
         sql("INSERT INTO courses VALUES (1, 'Biology'), (2, 'Algebra')"),
         sql("SELECT title FROM courses ORDER BY id"),
@@ -67,10 +73,32 @@ def test_repairs_typo_with_schema_error(school, run_graph):
     assert attempts[1]["attempt"] == 2 and "students(id, name, roll_number)" in attempts[1]["error"]
 
 
+@pytest.mark.parametrize("extra_sql", ["INSERT INTO courses VALUES (1)", "CREATE TABLE grades (id INTEGER)"])
+def test_create_table_retries_sql_with_extra_writes(school, run_graph, extra_sql):
+    create = "CREATE TABLE courses (id INTEGER PRIMARY KEY)"
+    _, state, pending, model = run_graph([
+        IntentResult(intent="db_task"), plan(("Create courses", ("CREATE TABLE", "courses"))),
+        sql(create, extra_sql), sql(create),
+    ], request="Create an empty courses table with an integer ID")
+
+    assert pending is None and state["status"] == "done" and state["step_sql"] == [create]
+    assert "CREATE TABLE on courses" in model.calls[-2][1]["error"]
+    assert row_count(school, "courses") == 0 and "grades" not in get_schema(school)
+
+
+def test_data_question_with_no_database_never_plans_a_create(run_graph):
+    _, state, pending, model = run_graph([IntentResult(intent="data_question")],
+                                         request="How many students are there?", active=None)
+
+    assert pending is None and state["status"] == "failed" and list_databases() == []
+    assert "existing database" in state["final_message"] and len(model.calls) == 1
+
+
 def test_three_failures_leave_prior_verified_step_unapplied(school, run_graph):
     first = sql("CREATE TABLE courses (id INTEGER PRIMARY KEY)")
     _, state, pending, _ = run_graph([
-        IntentResult(intent="db_task"), plan("Create courses", "Insert data"), first,
+        IntentResult(intent="db_task"),
+        plan(("Create courses", ("CREATE TABLE", "courses")), ("Insert data", ("INSERT", "courses"))), first,
         sql("INSERT INTO cours VALUES (1)"), sql("INSERT INTO courses (typo) VALUES (1)"), sql("SELECT FROM courses"),
     ])
     assert pending is None and state["status"] == "failed" and state["attempts"] == 3
@@ -88,7 +116,8 @@ def test_cannot_do_stops_without_retry(school, run_graph):
 def test_empty_workspace_and_table_name_questions(run_graph):
     run, _, pending, _ = run_graph([
         IntentResult(intent="db_task"), PlanResult(questions=["What should I call the table?"]),
-        plan("Create students"), sql("CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT, roll_number INTEGER)"),
+        plan(("Create students", ("CREATE TABLE", "students"))),
+        sql("CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT, roll_number INTEGER)"),
     ], active=None)
     assert pending["type"] == "clarify" and "database" in pending["questions"][0]
     _, pending = run(Command(resume="School"))
@@ -101,10 +130,87 @@ def test_empty_workspace_and_table_name_questions(run_graph):
 def test_explicit_new_database_with_active_database(school, run_graph):
     _, state, pending, _ = run_graph([
         IntentResult(intent="db_task", requested_db="hospital", db_action="create"),
-        plan("Create doctors"), sql("CREATE TABLE doctors (id INTEGER PRIMARY KEY)"),
+        plan(("Create doctors", ("CREATE TABLE", "doctors"))), sql("CREATE TABLE doctors (id INTEGER PRIMARY KEY)"),
     ])
     assert pending is None and state["active_db"] == "hospital"
     assert list_databases() == ["hospital", "school"] and "doctors" not in get_schema(school)
+
+
+def test_create_database_can_replace_a_pending_read(school, run_graph):
+    run, _, pending, fake = run_graph([
+        IntentResult(intent="data_question"), PlanResult(questions=["Which table stores the details?"]),
+    ], request="Fetch student details")
+    assert pending["type"] == "clarify"
+
+    state, pending = run(Command(resume="create a new database as students"))
+
+    assert pending is None and state["status"] == "done"
+    assert state["active_db"] == "students" and state["final_message"] == "Created database students."
+    assert list_databases() == ["school", "students"] and row_count(school, "students") == 3
+    assert [schema for schema, _ in fake.calls] == [IntentResult, PlanResult]
+
+
+@pytest.mark.parametrize("request_text", [
+    "create a database named School",
+    "Just create an empty database called School",
+    "create a db named School only",
+    "create a database named School, no tables or rows",
+])
+def test_database_only_request_creates_an_empty_sqlite_file(run_graph, request_text):
+    _, state, pending, model = run_graph([], request=request_text, active=None)
+
+    assert pending is None and state["status"] == "done"
+    assert state["final_message"] == "Created database school."
+    assert list_databases() == ["school"] and get_schema(config.WORKSPACE_DIR / "school.db") == {}
+    assert [step["kind"] for step in state["plan"]] == ["create_database"]
+    assert not state["step_sql"] and not model.calls
+
+
+def test_database_only_request_asks_for_a_missing_name(run_graph):
+    run, _, pending, model = run_graph([], request="create a db only", active=None)
+    assert pending["type"] == "clarify" and list_databases() == []
+
+    state, pending = run(Command(resume="Call it School."))
+
+    assert pending is None and state["status"] == "done"
+    assert list_databases() == ["school"] and get_schema(config.WORKSPACE_DIR / "school.db") == {}
+    assert not state["step_sql"] and not model.calls
+
+
+def test_database_only_request_can_select_an_existing_database(school, run_graph):
+    run, _, pending, model = run_graph([], request="Create a database named School")
+    assert pending["type"] == "clarify"
+
+    state, pending = run(Command(resume="Use the existing database."))
+
+    assert pending is None and state["status"] == "done"
+    assert state["final_message"] == "Selected database school."
+    assert row_count(school, "students") == 3 and not state["step_sql"] and not model.calls
+
+
+def test_existing_database_asks_once_and_keeps_table_and_row_request(school, run_graph):
+    request = "create new database school in which create students table with enrollment id, name and age and add 15 random rows"
+    sample_rows = ", ".join(f"({number}, 'Student {number}', 21)" for number in range(1, 16))
+    run, _, pending, fake = run_graph([
+        sql("CREATE TABLE students (enrollment_id INTEGER PRIMARY KEY, name TEXT, age INTEGER)",
+            "INSERT INTO students VALUES (1, 'Student 1', 21)"),
+        sql("CREATE TABLE students (enrollment_id INTEGER PRIMARY KEY, name TEXT, age INTEGER)",
+            f"INSERT INTO students VALUES {sample_rows}"),
+    ], request=request)
+    assert pending["type"] == "clarify" and "already exists" in pending["questions"][0]
+    assert not fake.calls and row_count(school, "students") == 3
+
+    _, pending = run(Command(resume="yes"))
+    assert pending["type"] == "clarify" and list_databases() == ["school"]
+    state, pending = run(Command(resume="create a new database as school_students"))
+
+    assert pending is None and state["status"] == "done" and state["active_db"] == "school_students"
+    _, draft = fake.calls[0]
+    assert draft["request"] == "create students table with enrollment id, name and age and add 15 random rows"
+    assert draft["database"] == "school_students" and not draft["schema"]
+    assert fake.calls[1][1]["error"] == "This step inserted 1 rows. Insert exactly 15 rows."
+    assert row_count(config.WORKSPACE_DIR / "school_students.db", "students") == 15
+    assert row_count(school, "students") == 3
 
 
 def test_many_databases_and_named_selection(school, run_graph):
@@ -120,9 +226,10 @@ def test_many_databases_and_named_selection(school, run_graph):
 @pytest.mark.parametrize("approve", [True, False])
 def test_revised_plan_uses_pristine_sandbox_and_waits_for_approval(school, run_graph, approve):
     run, state, pending, fake = run_graph([
-        IntentResult(intent="db_task"), plan("Remove too-high roll numbers and add a note column"),
+        IntentResult(intent="db_task"),
+        plan(("Remove too-high roll numbers and add a note column", ("DELETE", "students"), ("ALTER TABLE", "students"))),
         sql("DELETE FROM students WHERE roll_number > 100", "ALTER TABLE students ADD COLUMN note TEXT"),
-        plan("Remove only above 200"), sql("DELETE FROM students WHERE roll_number > 200"),
+        plan(("Remove only above 200", ("DELETE", "students"))), sql("DELETE FROM students WHERE roll_number > 200"),
     ])
     assert pending["type"] == "confirm" and pending["effects"][0] == "DELETE on students: 2 rows"
     assert row_count(school, "students") == 3
@@ -141,7 +248,7 @@ def test_revised_plan_uses_pristine_sandbox_and_waits_for_approval(school, run_g
 
 def test_reject_without_feedback_and_cancel_at_clarification(school, run_graph):
     run, _, _, _ = run_graph([
-        IntentResult(intent="db_task"), plan("Remove rows"), sql("DELETE FROM students"),
+        IntentResult(intent="db_task"), plan(("Remove rows", ("DELETE", "students"))), sql("DELETE FROM students"),
     ])
     _, pending = run(Command(resume="reject"))
     assert pending["type"] == "clarify" and "change" in pending["questions"][0]
@@ -219,7 +326,9 @@ def test_bulk_database_drop_reject_allows_another_choice_and_fresh_approval(scho
 
 def test_drop_table_preview_counts_rows_and_cascade(school, run_graph):
     run, _, pending, _ = run_graph([
-        IntentResult(intent="db_task"), plan("Create and populate notes", "Drop students"),
+        IntentResult(intent="db_task"),
+        plan(("Create and populate notes", ("CREATE TABLE", "notes"), ("INSERT", "notes")),
+             ("Drop students", ("DROP TABLE", "students"))),
         sql("CREATE TABLE notes (student_id REFERENCES students(id) ON DELETE CASCADE)",
             "INSERT INTO notes VALUES (1), (1), (2), (3)"),
         sql("DROP TABLE students"),
@@ -236,7 +345,8 @@ def test_drop_table_preview_counts_rows_and_cascade(school, run_graph):
 
 def test_turn_reset_on_same_thread(school, run_graph):
     run, _, pending, _ = run_graph([
-        IntentResult(intent="db_task"), plan("Delete one student"), sql("DELETE FROM students WHERE id=3"),
+        IntentResult(intent="db_task"), plan(("Delete one student", ("DELETE", "students"))),
+        sql("DELETE FROM students WHERE id=3"),
         IntentResult(intent="data_question"), plan("Read the remaining rows"), sql("SELECT id FROM students ORDER BY id"),
     ])
     assert pending["type"] == "confirm"
@@ -272,7 +382,8 @@ def test_clarification_and_model_limits(school, run_graph, monkeypatch):
 @pytest.mark.parametrize("step_count", [9, 10])
 def test_long_retrying_plan_reaches_model_budget(school, run_graph, step_count):
     bad_sql = sql("SELECT missing_column FROM students")
-    responses = [IntentResult(intent="db_task"), plan(*[f"Step {i + 1}" for i in range(step_count)])]
+    responses = [IntentResult(intent="db_task"),
+                 plan(("Insert student", ("INSERT", "students")), *[f"Read {i}" for i in range(1, step_count)])]
     responses.extend([bad_sql, bad_sql, sql("INSERT INTO students VALUES (4, 'Dana', 300)")])
     for _ in range(step_count - 1):
         responses.extend([bad_sql, bad_sql, sql("SELECT roll_number FROM students")])
@@ -291,7 +402,10 @@ def test_long_retrying_plan_reaches_model_budget(school, run_graph, step_count):
 def test_linked_tables_and_analytics_in_new_database(school, run_graph):
     _, state, pending, _ = run_graph([
         IntentResult(intent="db_task", requested_db="hospital", db_action="create"),
-        plan("Create doctors and patients", "Create appointments", "Add sample records", "Rank doctors by appointments"),
+        plan(("Create doctors and patients", ("CREATE TABLE", "doctors"), ("CREATE TABLE", "patients")),
+             ("Create appointments", ("CREATE TABLE", "appointments")),
+             ("Add sample records", ("INSERT", "doctors"), ("INSERT", "patients"), ("INSERT", "appointments")),
+             "Rank doctors by appointments"),
         sql("CREATE TABLE doctors (id INTEGER PRIMARY KEY, name TEXT)",
             "CREATE TABLE patients (id INTEGER PRIMARY KEY, name TEXT)"),
         sql("CREATE TABLE appointments (id INTEGER PRIMARY KEY, doctor_id REFERENCES doctors(id), "

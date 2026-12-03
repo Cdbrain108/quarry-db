@@ -34,6 +34,8 @@ def respond(state, llm):
         message = state["last_error"] or "Could not complete the request."
         if not postgres:
             message += "\n\nThe live database was not changed."
+    elif state["db_action"] == "identity":
+        message = "I'm DB Agent. I help you explore, query, and update your SQLite or Supabase databases."
     elif state["intent"] == "not_db":
         source = "Supabase tables" if postgres else "SQLite databases"
         message = f"I can help you explore and query your {source}. Try **Show tables** for a quick overview."
@@ -43,6 +45,9 @@ def respond(state, llm):
     elif state["db_action"] == "list_tables":
         message = table_overview(state)
         active_db = state["target_db"] or active_db
+    elif (not postgres and len(state["plan"]) == 1
+          and state["plan"][0]["kind"] in {"create_database", "select_database"}):
+        message = state["results"]["effects"][0]
     else:
         effects = state["results"]["effects"]
         if postgres:

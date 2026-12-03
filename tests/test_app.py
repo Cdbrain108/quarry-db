@@ -44,7 +44,8 @@ def test_quick_chat_keeps_the_report_visible_without_a_model(scripted_model, mon
 
 def test_approval_survives_streamlit_reruns(school, scripted_model, monkeypatch):
     model = scripted_model([
-        IntentResult(intent="db_task"), PlanResult(steps=[Step(id=1, kind="sql", description="Delete one row")]),
+        IntentResult(intent="db_task"), PlanResult(steps=[Step(id=1, kind="sql", description="Delete one row",
+            write_actions=[{"operation": "DELETE", "object_name": "students"}])]),
         SqlResult(statements=["DELETE FROM students WHERE missing_column = 3"]),
         SqlResult(statements=["DELETE FROM students WHERE id = 3"]),
     ])

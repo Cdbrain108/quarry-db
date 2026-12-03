@@ -232,12 +232,15 @@ def apply_statement(conn: sqlite3.Connection, sql: str, expression: exp.Expressi
 
 
 def run_in_sandbox(path: Path, statements: list[str], timeout_sec: float | None = None, *,
-                   insert_budget: int | None = None) -> SandboxResult:
+                   insert_budget: int | None = None, expected_insert_count: int | None = None) -> SandboxResult:
     timeout_sec = config.SANDBOX_TIMEOUT_SEC if timeout_sec is None else timeout_sec
     insert_budget = config.MAX_SAMPLE_ROWS if insert_budget is None else insert_budget
     try:
         with transaction(path, timeout_sec, writable=True) as conn:
-            return apply_statements(conn, statements, insert_budget=insert_budget)
+            result = apply_statements(conn, statements, insert_budget=insert_budget)
+            if expected_insert_count is not None and result.inserted != expected_insert_count:
+                raise ValueError(f"This step inserted {result.inserted} rows. Insert exactly {expected_insert_count} rows.")
+            return result
     except (sqlite3.Error, OSError, ValueError) as exc:
         error = str(exc)
         if "interrupted" in error:

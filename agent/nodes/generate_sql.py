@@ -1,24 +1,32 @@
 import config
 from agent import prompts
 from agent.llm import invoke_structured
+from agent.nodes.intent import task_context
 from agent.schemas import SqlResult
 
 
 def generate_sql(state, llm):
     instructions = prompts.POSTGRES_SQL if state.get("backend") == "postgres" else prompts.SQL
     instructions += (
-        "\nGenerate statements only for 'step'. Use the overall request and chat history for details of that step. "
-        "The schema already reflects completed steps. Do not generate statements for completed or remaining steps."
+        "\nGenerate only the statements needed for this step and only the writes listed in its write_actions. "
+        "Apply the requested columns, values, row counts and filters. Do not add exploratory or follow-up queries. "
+        "The schema already reflects completed steps. Do not generate statements for completed or remaining steps.\n"
+        + prompts.REQUEST_SCOPE
     )
     plan = state["plan"]
     step_index = state["step_index"]
+    step = plan[step_index]
+    if step.get("expected_insert_count") is not None:
+        instructions += (
+            "\nCreate the requested table with exactly the specified columns. Use a requested ID as the primary key "
+            "when appropriate. In this same step, insert exactly expected_insert_count sample rows using literal values."
+        )
     result, calls, error, route = invoke_structured(llm, SqlResult, instructions, {
-        "step": plan[step_index],
+        "step": step,
         "completed_steps": [step["description"] for step in plan[:step_index]],
         "remaining_steps": [step["description"] for step in plan[step_index + 1:]],
-        "request": state["user_request"],
-        "schema": state["schema"], "clarifications": state["clarifications"],
-        "recent_messages": state.get("messages", []), "prior_sql": state["current_sql"],
+        **task_context(state), "database": state["target_db"],
+        "schema": state["schema"], "prior_sql": state["current_sql"],
         "error": state["last_error"], "attempt": state["attempts"] + 1,
         "attempt_limit": config.MAX_SQL_ATTEMPTS, "remaining_insert_rows": config.MAX_SAMPLE_ROWS - state["inserted"],
     }, state["model_calls"], state.get("model_route"))

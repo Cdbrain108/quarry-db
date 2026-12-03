@@ -1,12 +1,20 @@
+import re
+
 import config
 from agent import prompts
 from agent.llm import invoke_structured
 from agent.nodes.inspect_env import choose_drop_database
+from agent.nodes.intent import parse_create_database, task_context
 from agent.schemas import PlanResult
 from db.backends import get_backend
 from db.executor import has_multiple_database_drops
 
 DB_STEPS = {"create": "create_database", "drop": "drop_database", "use": "select_database"}
+CREATE_AND_SEED = re.compile(
+    r"create\s+(?:a\s+)?(?:table\s+(?P<after>[a-z][a-z0-9_]*)|(?P<before>[a-z][a-z0-9_]*)\s+table)"
+    r"\s+with\s+[^.!?;\n]+?\s+and\s+(?:add|insert|generate)\s+(?P<count>\d{1,3})\s+"
+    r"(?:(?:random|sample|synthetic)\s+)?(?:rows|records)[.!?]?", re.IGNORECASE,
+)
 
 
 def planner(state, llm):
@@ -16,11 +24,32 @@ def planner(state, llm):
         return {"plan": [{"id": 1, "kind": "drop_database", "target_db": target,
                           "description": f"Move database {target} to trash"}]}
     required = DB_STEPS.get(state["db_action"])
+    creation = parse_create_database(state["user_request"]) if backend.dialect == "sqlite" else None
+    context = task_context(state)
+    file_step = {"kind": required, "target_db": target, "description": f"{state['db_action']} database {target}"}
+    if (creation and not context["request"] and not context["clarifications"]
+            and required in {"create_database", "select_database"} and target):
+        return {"plan": [dict(file_step, id=1)]}
+    if creation and required == "create_database" and not context["clarifications"]:
+        seeded_table = CREATE_AND_SEED.fullmatch(context["request"])
+        if seeded_table:
+            count = int(seeded_table["count"])
+            if count > config.MAX_SAMPLE_ROWS:
+                return {"status": "failed", "last_error": f"Insert at most {config.MAX_SAMPLE_ROWS} rows per request."}
+            table = (seeded_table["after"] or seeded_table["before"]).lower()
+            return {"plan": [
+                dict(file_step, id=1),
+                {"id": 2, "kind": "sql", "description": context["request"], "expected_insert_count": count,
+                 "write_actions": [{"operation": operation, "object_name": table}
+                                   for operation in ("CREATE TABLE", "INSERT")]},
+            ]}
     instructions = prompts.POSTGRES_PLANNER if backend.dialect == "postgres" else prompts.PLANNER
+    if creation:
+        instructions += ("\nThe app already resolved the database file action. Plan only the table and row tasks. "
+                         "Include SQL steps only. An empty schema is expected for a new database.")
     result, calls, error, route = invoke_structured(llm, PlanResult, instructions, {
-        "request": state["user_request"], "database": target, "required_first_action": required,
-        "schema": state["live_schema"], "clarifications": state["clarifications"],
-        "recent_messages": state.get("messages", []),
+        **context, "intent": state["intent"], "database": target, "required_first_action": None if creation else required,
+        "new_database": required == "create_database", "schema": state["live_schema"],
     }, state["model_calls"], state.get("model_route"))
     updates = {"model_calls": calls, "model_route": route, "questions": [], "plan": [], "last_error": None}
     if error:
@@ -34,9 +63,11 @@ def planner(state, llm):
         return {**updates, **choose_drop_database(state, state["available_dbs"])}
     if required:
         if not plan or plan[0]["kind"] == "sql":
-            plan.insert(0, {"kind": required, "target_db": target, "description": f"{state['db_action'].title()} database {target}"})
+            plan.insert(0, file_step)
         elif plan[0]["kind"] != required:
             return {**updates, "status": "failed", "last_error": "The planned database action conflicts with your request."}
+        elif creation:
+            plan[0] = file_step
     elif any(step["kind"] != "sql" for step in plan):
         return {**updates, "status": "failed", "last_error": "Name the database explicitly for file-level actions."}
     if len(plan) > config.MAX_STEPS and state["clarify_rounds"] < config.MAX_CLARIFY_ROUNDS:

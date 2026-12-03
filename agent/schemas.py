@@ -10,8 +10,14 @@ class ModelOutput(BaseModel):
 class IntentResult(ModelOutput):
     intent: Literal["db_task", "data_question", "not_db"]
     requested_db: str | None = None
-    db_action: Literal["use", "create", "drop", "drop_multiple", "list"] | None = None
+    db_action: Literal["use", "create", "drop", "drop_multiple", "list", "list_tables"] | None = None
     reason: str = ""
+
+
+class WriteAction(ModelOutput):
+    operation: Literal["INSERT", "UPDATE", "DELETE", "CREATE TABLE", "CREATE VIEW", "CREATE INDEX",
+                       "ALTER TABLE", "DROP TABLE", "DROP VIEW", "DROP INDEX"]
+    object_name: str = Field(min_length=1)
 
 
 class Step(ModelOutput):
@@ -19,6 +25,7 @@ class Step(ModelOutput):
     kind: Literal["create_database", "drop_database", "select_database", "sql"]
     target_db: str | None = None
     description: str = Field(min_length=1, max_length=1200)
+    write_actions: list[WriteAction] = Field(default_factory=list)
 
 
 class PlanResult(ModelOutput):

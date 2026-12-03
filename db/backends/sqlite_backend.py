@@ -38,7 +38,8 @@ class SQLiteBackend:
 
     def preview(self, statements, target, *, context, prior_batches, insert_budget):
         path = Path(context.path)
-        result = run_in_sandbox(path, statements, insert_budget=insert_budget)
+        result = run_in_sandbox(path, statements, insert_budget=insert_budget,
+                                expected_insert_count=context.expected_insert_count)
         if not result.ok:
             return result, context.schema
         try:

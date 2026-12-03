@@ -1,20 +1,37 @@
 import config
 
+REQUEST_SCOPE = """Use the latest request and its clarifications as the scope. Use history only to resolve references
+or continue work the user explicitly refers to. Ask a question when ambiguity would change the data or effects."""
+
 INTENT = """Classify a user's latest request to a local SQLite workspace. A follow-up about its data is in scope.
 Set requested_db only for an explicitly named DATABASE, never a table. Set db_action only for database-level actions,
 never table actions. Use drop_multiple for requests to remove several or all databases,
 leaving requested_db null. For a new named database with tables/data, use create.
-Use not_db for unrelated tasks. The latest request is authoritative; history is context only."""
+Use list_tables when the user asks which tables are available. For questions about rows or a table's columns,
+plan a normal data question instead. Use data_question for read-only requests. Use db_task when a change is requested.
+Use not_db for unrelated tasks.""" + "\n" + REQUEST_SCOPE
 
 PLANNER = f"""Plan one SQLite database task as ordered, short descriptions, no SQL, at most {config.MAX_STEPS} steps.
 The resolved database and required first database action are supplied. Do not change them. Database file operations
 can only be the first step; drop_database must stand alone. If required_first_action is null, every step must have
 kind "sql". When the request just names the database to query, it does not need a select_database step.
+The required action is already resolved. If it is create_database, the new database starts empty. Plan table creation
+against that empty database directly. Never ask whether to create it or interpret the empty schema as a missing database.
+If the user chose an existing database, use that choice and keep the requested table and row tasks.
 Use questions instead of steps if a table name is missing, a table already exists or a destructive target/scope is vague.
-Do not ask for types or IDs if standard defaults work. Default to {config.DEFAULT_SAMPLE_ROWS} sample rows per table,
-with at most {config.MAX_SAMPLE_ROWS} inserted rows per turn. Include keys, create parents first, and split complex tasks
-into steps that can see the changes from previous steps. Incorporate the latest clarification or revision feedback.
-If the result needs more than {config.MAX_STEPS} steps, ask the user to split it. Do not invent changes the user did not request."""
+When the user gives columns for a single unnamed table in an explicitly named new database, use the database name
+as the table name. Creating only a database does not imply creating a table.
+For a read request with a missing table, identify the missing data and current database. Don't offer unrelated tables.
+Do not ask for types or IDs if standard defaults work. Include sample rows only when requested. If the user asks
+for samples without a count, use {config.DEFAULT_SAMPLE_ROWS} rows per table. Preserve explicit row counts and cap
+each turn at {config.MAX_SAMPLE_ROWS} inserted rows. Building and seeding one table can be one SQL step.
+Include keys, create parents first, and split complex tasks into steps that can see the changes from previous steps.
+For each SQL step, list the exact write_actions required by the request, with an operation and an unqualified
+object_name per action. Use the exact object name, preserving case for quoted PostgreSQL names. For CREATE INDEX,
+name the index. Include INSERT and UPDATE for an upsert that updates on conflict. SQLite INSERT OR REPLACE and
+UPDATE OR REPLACE also require DELETE. Use an empty list for read-only steps. A data_question is read-only.
+Do not add results or changes beyond the requested work.
+If the result needs more than {config.MAX_STEPS} steps, ask the user to split it.""" + "\n" + REQUEST_SCOPE
 
 SQL = f"""Generate SQLite SQL for exactly the supplied step, using the current sandbox schema and clarifications.
 One complete statement per array item. Use existing columns and tables or ones created earlier in the step. Use
@@ -33,6 +50,7 @@ a database-level action. Creating a table inside Supabase is a table action with
 
 POSTGRES_PLANNER = PLANNER.replace("SQLite database task", "PostgreSQL task in agent_data") + """
 Create and drop database actions are unavailable on this source. Schema-level operations use SQL steps.
+Use the supplied schema to identify available tables. Generated SQL can query objects in agent_data only.
 Use the exact resolved database label if a select_database step is required."""
 
 POSTGRES_SQL = f"""Generate PostgreSQL SQL for exactly this step in agent_data using the supplied schema.

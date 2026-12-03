@@ -90,6 +90,9 @@ def validate_postgres(expression: exp.Expression, known: dict[str, str], schema:
         if datatype.this.name not in SAFE_TYPES:
             raise ValueError("Use built-in PostgreSQL data types supported by DB Agent.")
     for function in expression.find_all(exp.Func):
+        # SQLGlot represents these infix operators as Func nodes too.
+        if isinstance(function, (exp.And, exp.Or)):
+            continue
         name = function.name.lower() if isinstance(function, exp.Anonymous) else function.key
         if name not in SAFE_FUNCTIONS:
             raise ValueError(f'Function "{name}" is unavailable in the PostgreSQL preview.')

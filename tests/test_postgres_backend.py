@@ -18,6 +18,8 @@ from safety.sql_guard import check
 SCHEMA = {"students": {"kind": "table", "columns": [], "foreign_keys": []}}
 PLAN = [{"kind": "sql", "description": "Query students"}]
 DELETE = "DELETE FROM students WHERE id = 2"
+DELETE_STEP = Step(id=1, kind="sql", description="Delete student 2",
+                   write_actions=[{"operation": "DELETE", "object_name": "students"}])
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
@@ -29,6 +31,7 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
     "TRUNCATE students", "VACUUM students", "ANALYZE students", "REINDEX TABLE students", "CLUSTER students",
     "LISTEN notice", "NOTIFY notice", "SELECT lo_import('example')", "SELECT lo_export(10, 'example')",
     "SELECT dblink('sample', 'select 1')", "SELECT * FROM pg_catalog.pg_class",
+    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     "INSERT INTO public.students VALUES (1)", "SELECT 1; SELECT 2", "SELECT * INTO example FROM students",
     "ALTER TABLE students SET SCHEMA public", "DROP TABLE students CASCADE",
     "WITH changed AS (DELETE FROM students RETURNING id) SELECT id FROM changed",
@@ -40,6 +43,7 @@ def test_postgres_blocks_sql_outside_rollback_scope(statement):
 
 @pytest.mark.parametrize(("statement", "risk"), [
     ("SELECT COUNT(*) FROM agent_data.students", "read"),
+    ("SELECT id FROM agent_data.students WHERE id > 0 AND (id < 5 OR id IS NULL)", "read"),
     ("WITH picked AS (SELECT id FROM students) SELECT max(id) FROM picked", "read"),
     ("SELECT id FROM students FOR UPDATE", "write"),
     ("SELECT id FROM students FOR SHARE", "write"),
@@ -180,6 +184,22 @@ def test_graph_supabase_read_reuses_the_live_preview(remote, scripted_model):
     assert state["model_calls"] == 3 and len(model.calls) == 3
 
 
+def test_graph_supabase_data_question_rejects_a_write_before_preview(remote, scripted_model):
+    database, connections = remote
+    query = "SELECT id FROM students"
+    model = scripted_model([
+        IntentResult(intent="data_question"), PlanResult(steps=[Step(id=1, **PLAN[0])]),
+        SqlResult(statements=[query, DELETE]), SqlResult(statements=[query]),
+    ])
+    graph = build_graph(InMemorySaver(), model)
+
+    state = graph.invoke(new_turn_state("Show student IDs", None, "postgres"), thread_config("read-scope-test"))
+
+    assert state["status"] == "done" and state["step_sql"] == [query] and database == [1, 2, 3]
+    assert "read-only SQL" in model.calls[-1][1]["error"]
+    assert all(conn.readonly and (DELETE, True) not in conn.commands for conn in connections)
+
+
 def test_supabase_explorer_caches_schema_and_refreshes_after_invalidation(remote, monkeypatch):
     _, connections = remote
     from ui.cache import invalidate, supabase_explorer
@@ -210,7 +230,7 @@ def test_supabase_explorer_caches_schema_and_refreshes_after_invalidation(remote
 def test_graph_supabase_approval_and_result(remote, scripted_model, approval):
     database, _ = remote
     model = scripted_model([
-        IntentResult(intent="db_task"), PlanResult(steps=[Step(id=1, **PLAN[0])]),
+        IntentResult(intent="db_task"), PlanResult(steps=[DELETE_STEP]),
         SqlResult(statements=[DELETE]),
     ])
     graph = build_graph(InMemorySaver(), model)
@@ -235,6 +255,32 @@ def test_graph_rejects_supabase_database_file_operations(remote, scripted_model,
     assert not connections
 
 
+def test_supabase_table_question_uses_trusted_schema_without_generated_sql(remote, scripted_model):
+    _, connections = remote
+    model = scripted_model([])
+    graph = build_graph(InMemorySaver(), model)
+
+    state = graph.invoke(new_turn_state("what abu tables", None, "postgres"), thread_config("table-typo-test"))
+
+    assert state["status"] == "done" and "`students`" in state["final_message"]
+    assert state["db_action"] == "list_tables" and not state["step_sql"] and not model.calls
+    assert len(connections) == 1 and connections[0].readonly
+
+
+@pytest.mark.parametrize("request_text", ["create a database named School", "create a db only"])
+def test_supabase_create_database_explains_source_choices(remote, scripted_model, request_text):
+    _, connections = remote
+    model = scripted_model([])
+    graph = build_graph(InMemorySaver(), model)
+
+    state = graph.invoke(new_turn_state(request_text, None, "postgres"), thread_config("named-file-operation-test"))
+
+    assert state["status"] == "failed"
+    assert "SQLite (local)" in state["final_message"]
+    assert not state["plan"] and not state["current_sql"] and not state["step_sql"]
+    assert not connections and not model.calls
+
+
 def test_ui_can_run_without_supabase_configuration(monkeypatch):
     monkeypatch.setattr(pg.supabase, "get_url", lambda: "")
     page = AppTest.from_file(APP, default_timeout=25).run()
@@ -255,7 +301,7 @@ def test_ui_explores_supabase_and_keeps_source_locked_at_approval(remote, script
     model = scripted_model([
         IntentResult(intent="data_question"), PlanResult(steps=[Step(id=1, **PLAN[0])]),
         SqlResult(statements=["SELECT id FROM students"]),
-        IntentResult(intent="db_task"), PlanResult(steps=[Step(id=1, **PLAN[0])]), SqlResult(statements=[DELETE]),
+        IntentResult(intent="db_task"), PlanResult(steps=[DELETE_STEP]), SqlResult(statements=[DELETE]),
     ])
     graph = build_graph(InMemorySaver(), model)
     monkeypatch.setattr("agent.graph.build_graph", lambda *_args: graph)
@@ -274,6 +320,14 @@ def test_ui_explores_supabase_and_keeps_source_locked_at_approval(remote, script
 
         page.chat_input[0].set_value("Show student IDs").run()
         assert not page.exception and page.dataframe[0].value["id"].tolist() == [1, 2, 3]
+        assert page.session_state.last_run["sql"] == ["SELECT id FROM students"]
+
+        page.chat_input[0].set_value("Create a database named School").run()
+        assert not page.exception and page.session_state.pending_interrupt is None
+        blocked = page.session_state.messages[-1]
+        assert "SQLite (local)" in blocked["content"] and not blocked["sql"]
+        assert page.session_state.last_run is None and len(model.calls) == 3
+        assert page.session_state.messages[-3]["sql"] == ["SELECT id FROM students"]
 
         page.chat_input[0].set_value("Delete student 2").run()
         assert page.session_state.pending_interrupt["database"] == pg.TARGET and page.radio[0].disabled

@@ -12,7 +12,8 @@ def sandbox_run(state):
         risk = {"create_database": "write", "select_database": "read", "drop_database": "destructive"}[step["kind"]]
         return {**updates, "risk": max_risk(state["risk"], risk)}
     backend = get_backend(state.get("backend", "sqlite"))
-    context = PreviewContext(state["schema"], state["sandbox_path"], state["source_fingerprint"], state["risk"])
+    context = PreviewContext(state["schema"], state["sandbox_path"], state["source_fingerprint"], state["risk"],
+                             expected_insert_count=step.get("expected_insert_count"))
     try:
         result, schema = backend.preview(state["current_sql"], state["target_db"], context=context,
                                          prior_batches=state["sql_batches"], insert_budget=config.MAX_SAMPLE_ROWS - state["inserted"])
