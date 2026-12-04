@@ -5,7 +5,33 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
-WORKSPACE_DIR = (ROOT / os.getenv("WORKSPACE_DIR", "workspace")).resolve()
+
+
+def get_setting(key: str, default: str = "") -> str:
+    """Read a setting from environment variables, falling back to Streamlit secrets."""
+    value = os.getenv(key)
+    if value is not None:
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    try:
+        from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
+
+        if get_script_run_ctx(suppress_warning=True) is None:
+            return default
+        import streamlit as st
+
+        secret = st.secrets.get(key)
+        if secret is not None:
+            stripped = str(secret).strip()
+            if stripped:
+                return stripped
+    except Exception:
+        pass
+    return default
+
+
+WORKSPACE_DIR = (ROOT / get_setting("WORKSPACE_DIR", "workspace")).resolve()
 SANDBOX_DIR = WORKSPACE_DIR / ".sandbox"
 BACKUP_DIR = WORKSPACE_DIR / ".backups"
 TRASH_DIR = WORKSPACE_DIR / ".trash"
@@ -17,8 +43,8 @@ DEFAULT_LLM_MODELS = {
     "mistral": "mistral-small-latest",
     "openai": "gpt-4o-mini",
 }
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "agentrouter").strip().lower()
-LLM_MODEL = os.getenv("LLM_MODEL", "").strip() or DEFAULT_LLM_MODELS.get(LLM_PROVIDER, "")
+LLM_PROVIDER = get_setting("LLM_PROVIDER", "agentrouter").lower()
+LLM_MODEL = get_setting("LLM_MODEL") or DEFAULT_LLM_MODELS.get(LLM_PROVIDER, "")
 MAX_SQL_ATTEMPTS = 3
 MAX_CLARIFY_ROUNDS = 3
 MAX_REVISION_ROUNDS = 2

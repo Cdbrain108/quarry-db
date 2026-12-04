@@ -35,7 +35,7 @@ def respond(state, llm):
         if not postgres:
             message += "\n\nThe live database was not changed."
     elif state["db_action"] == "identity":
-        message = "I'm DB Agent. I help you explore, query, and update your SQLite or Supabase databases."
+        message = "I'm Quarry DB. I help you explore, query, and update your SQLite or Supabase databases."
     elif state["intent"] == "not_db":
         source = "Supabase tables" if postgres else "SQLite databases"
         message = f"I can help you explore and query your {source}. Try **Show tables** for a quick overview."

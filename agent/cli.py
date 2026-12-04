@@ -14,7 +14,7 @@ def main() -> None:
     graph = build_graph(InMemorySaver())
     options = thread_config(uuid4().hex)
     active = None
-    print("DB Agent · SQLite workspace. Type /quit to exit.")
+    print("Quarry DB · SQLite workspace. Type /quit to exit.")
     try:
         while True:
             request = input(f"\n{active or 'workspace'} › ").strip()

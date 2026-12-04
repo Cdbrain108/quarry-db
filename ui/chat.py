@@ -169,8 +169,15 @@ def run_queued(graph) -> None:
                     route = changes.get("model_route")
                     if route and route != model_route:
                         model_route = route
-                        provider = {"gemini": "Gemini", "groq": "Groq", "mistral": "Mistral",
-                                    "mistral-alternate": "Mistral (alternate key)"}.get(route, route)
+                        provider = {
+                            "gemini": "Gemini",
+                            "groq": "Groq",
+                            "mistral": "Mistral",
+                            "mistral-alternate": "Mistral (alternate key)",
+                            "agentrouter": "AgentRouter",
+                            "openai": "OpenAI",
+                            "openai-compatible": "OpenAI-compatible",
+                        }.get(route, route)
                         trace.append(f"Model provider · {provider}")
                     label = progress_labels[node]
                     if node == "planner":

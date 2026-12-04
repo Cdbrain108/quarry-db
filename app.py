@@ -11,7 +11,7 @@ from ui.intro import play_intro
 from ui.panel import draw_panel, sample_action
 from ui.styles import MARK, apply_styles, brand, panel_heading, welcome
 
-st.set_page_config(page_title="DB Agent · SQL Workspace", page_icon=":material/database:", layout="wide")
+st.set_page_config(page_title="Quarry DB · SQL Workspace", page_icon=":material/database:", layout="wide")
 
 
 @st.cache_resource(scope="session", show_spinner=False)
@@ -35,7 +35,7 @@ def switch_source(graph, backend: str) -> None:
         return
     discard_thread(graph, thread_config(session.thread_id))
     session.update(backend=backend, thread_id=uuid4().hex, active_db=None, messages=[], pending_interrupt=None,
-                   pending_number=0, last_run=None, trace=[], notice=None)
+                   pending_number=0, last_run=None, trace=[], notice=None, composer_hint=None)
 
 
 def pick_source(graph, *, locked: bool, supabase_ready: bool) -> None:

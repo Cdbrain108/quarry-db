@@ -88,7 +88,7 @@ def validate_postgres(expression: exp.Expression, known: dict[str, str], schema:
         postgres_identifier(name.name)
     for datatype in expression.find_all(exp.DataType):
         if datatype.this.name not in SAFE_TYPES:
-            raise ValueError("Use built-in PostgreSQL data types supported by DB Agent.")
+            raise ValueError("Use built-in PostgreSQL data types supported by Quarry DB.")
     for function in expression.find_all(exp.Func):
         # SQLGlot represents these infix operators as Func nodes too.
         if isinstance(function, (exp.And, exp.Or)):

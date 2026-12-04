@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 from time import sleep
 
 from langchain_core.exceptions import OutputParserException
@@ -38,34 +37,34 @@ def get_llm(route: str | None = None):
         raise ModelError(f"Set LLM_PROVIDER to one of: {', '.join(PROVIDERS)}.")
     key_name = key_name_for_route(route)
     _, url = PROVIDERS[provider]
-    api_key = os.getenv(key_name)
+    api_key = config.get_setting(key_name)
     if not api_key:
         raise ModelError(f"Set `{key_name}` in Streamlit Secrets or `.env` and restart the app. "
                          "You can still browse databases or run the SQLite sample report.")
     if provider in {"agentrouter", "openai", "openai-compatible"}:
-        url = os.getenv("LLM_BASE_URL") or url
+        url = config.get_setting("LLM_BASE_URL") or url
     if provider == "openai-compatible" and not url:
         raise ModelError("Set LLM_BASE_URL to your provider's API endpoint.")
     model = config.LLM_MODEL if provider == config.LLM_PROVIDER else config.DEFAULT_LLM_MODELS[provider]
     if not model:
         raise ModelError("Set LLM_MODEL to a model supported by your provider.")
-    method = os.getenv("LLM_STRUCTURED_METHOD", "json_mode")
+    method = config.get_setting("LLM_STRUCTURED_METHOD", "json_mode")
     if method not in {"json_mode", "json_schema", "function_calling"}:
         raise ModelError("Set LLM_STRUCTURED_METHOD to json_mode, json_schema, or function_calling.")
     return ChatOpenAI(
         model=model, api_key=api_key, base_url=url, timeout=35, max_retries=0,
         use_responses_api=provider not in FALLBACK_PROVIDERS
-        and os.getenv("LLM_USE_RESPONSES", "false").lower() == "true",
+        and config.get_setting("LLM_USE_RESPONSES", "false").lower() == "true",
     )
 
 
 def model_routes(preferred: str | None) -> list[str]:
-    fallbacks = [name.strip().lower() for name in os.getenv("LLM_FALLBACK_PROVIDERS", "").split(",") if name.strip()]
+    fallbacks = [name.strip().lower() for name in config.get_setting("LLM_FALLBACK_PROVIDERS").split(",") if name.strip()]
     if set(fallbacks) - FALLBACK_PROVIDERS:
         raise ModelError("Use gemini, groq, or mistral in LLM_FALLBACK_PROVIDERS.")
     routes = list(dict.fromkeys([config.LLM_PROVIDER, *fallbacks]))
-    alternate = os.getenv("MISTRAL_ALTERNATE_API_KEY")
-    if "mistral" in routes and alternate and alternate != os.getenv("MISTRAL_API_KEY"):
+    alternate = config.get_setting("MISTRAL_ALTERNATE_API_KEY")
+    if "mistral" in routes and alternate and alternate != config.get_setting("MISTRAL_API_KEY"):
         routes.insert(routes.index("mistral") + 1, "mistral-alternate")
     return routes[routes.index(preferred):] if preferred in routes else routes
 
@@ -109,7 +108,7 @@ def invoke_on_route(model, schema, system: str, body: str, calls: int, *, has_fa
     format_retry = False
     api_retries = 0
     try:
-        runner = model.with_structured_output(schema, method=os.getenv("LLM_STRUCTURED_METHOD", "json_mode"))
+        runner = model.with_structured_output(schema, method=config.get_setting("LLM_STRUCTURED_METHOD", "json_mode"))
     except (ModelError, ValueError) as exc:
         return None, calls, str(exc)
     while calls < config.MAX_MODEL_CALLS:

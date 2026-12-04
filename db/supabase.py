@@ -1,7 +1,6 @@
 """Check a Supabase/PostgreSQL connection before agent integration."""
 
 import argparse
-import os
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +11,8 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg import sql as pg_sql
 from psycopg.rows import dict_row
+
+from config import get_setting
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -46,22 +47,15 @@ class ConnectionReport:
 
 
 def get_url() -> str:
-    url = os.getenv("DATABASE_URL", "").strip()
-    if url:
-        return url
-    try:
-        import streamlit as st
-        return str(st.secrets.get("DATABASE_URL", "")).strip()
-    except Exception:
-        return ""
+    return get_setting("DATABASE_URL")
 
 
 def get_schema(schema: str | None = None) -> str:
-    value = (schema or os.getenv("DB_SCHEMA", "public")).strip()
-    if not value.isascii() or len(value) > 63:
+    value = (schema or get_setting("DB_SCHEMA", "public")).strip()
+    if not value or not value.isascii() or len(value) > 63:
         raise SupabaseConnectionError("DB_SCHEMA must be 1-63 ASCII characters.")
     if value.lower() in RESERVED_SCHEMAS:
-        raise SupabaseConnectionError(f"Do not use the reserved schema `{value}` for DB Agent.")
+        raise SupabaseConnectionError(f"Do not use the reserved schema `{value}` for Quarry DB.")
     for character in value:
         if not (character.isalnum() or character in "_$"):
             raise SupabaseConnectionError("DB_SCHEMA contains invalid characters.")
@@ -69,7 +63,7 @@ def get_schema(schema: str | None = None) -> str:
 
 
 def get_mode(mode: str | None = None) -> str:
-    value = (mode or os.getenv("DB_MODE", "readwrite")).strip().lower()
+    value = (mode or get_setting("DB_MODE", "readwrite")).strip().lower()
     if value not in {"read", "readwrite"}:
         raise SupabaseConnectionError("DB_MODE must be `read` or `readwrite`.")
     return value
@@ -136,7 +130,7 @@ def connect(readonly: bool = False, schema: str | None = None) -> Iterator[psyco
         row_factory=dict_row,
         prepare_threshold=None,  # Safe with Supabase transaction poolers.
         connect_timeout=10,
-        application_name="db-agent",
+        application_name="quarry-db",
     )
     try:
         with conn.cursor() as cur:
@@ -204,7 +198,7 @@ def check_connection(mode: str | None = None, schema: str | None = None, *,
                 write_access = False
                 warning = None
                 if not schema_exists:
-                    warning = f"Schema `{target_schema}` does not exist. Create it before using DB Agent."
+                    warning = f"Schema `{target_schema}` does not exist. Create it before using Quarry DB."
                 elif not has_usage:
                     warning = f"The database user has no USAGE privilege on schema `{target_schema}`."
                 elif table_count == 0:
@@ -241,14 +235,14 @@ def check_connection(mode: str | None = None, schema: str | None = None, *,
     except (SupabaseConnectionError, psycopg.Error, OSError) as exc:
         return ConnectionReport(
             url=mask_password(url) if url else "",
-            mode=mode or os.getenv("DB_MODE", "readwrite"),
-            schema=schema or os.getenv("DB_SCHEMA", "public"),
+            mode=mode or get_setting("DB_MODE", "readwrite"),
+            schema=schema or get_setting("DB_SCHEMA", "public"),
             error=safe_error(exc),
         )
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check the Supabase/PostgreSQL connection used by DB Agent.")
+    parser = argparse.ArgumentParser(description="Check the Supabase/PostgreSQL connection used by Quarry DB.")
     parser.add_argument("--mode", choices=["read", "readwrite"], help="Override DB_MODE for this check.")
     parser.add_argument("--schema", help="Override DB_SCHEMA for this check.")
     args = parser.parse_args(argv)

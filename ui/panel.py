@@ -9,7 +9,17 @@ import config
 from db.backends import get_backend
 from db.backends.base import BackendError
 from db.sandbox import display_cell
-from ui.cache import invalidate, row_count, supabase_explorer, supabase_table_preview
+from ui.cache import (
+    invalidate,
+    row_count,
+    sqlite_databases,
+    sqlite_file_stamp,
+    sqlite_schema,
+    sqlite_table_preview,
+    supabase_explorer,
+    supabase_table_preview,
+    workspace_stamp,
+)
 from ui.chat import sql_text
 from ui.styles import explorer_preview
 
@@ -135,22 +145,61 @@ def data_tab(backend, database, tables) -> None:
     selected = st.selectbox("Table or view", list(tables), key=f"table-{database}")
     if selected:
         limit = config.UI_TABLE_PREVIEW_ROWS
-        read_preview = supabase_table_preview if backend.dialect == "postgres" else backend.read_table
-        columns, rows = read_preview(database, selected, limit)
+        if backend.dialect == "postgres":
+            columns, rows = supabase_table_preview(database, selected, limit)
+        else:
+            columns, rows = sqlite_table_preview(database, selected, limit, *sqlite_file_stamp(database))
         st.caption(f"Showing {len(rows):,} {'row' if len(rows) == 1 else 'rows'}" +
                    (" · Preview limit reached" if len(rows) == limit else ""))
         display_grid(columns, rows)
+
+
+@st.fragment
+def explorer_tabs(dialect: str, database: str, cloud_schema, run: dict) -> None:
+    """Render Tables, Data, and Last SQL tabs inside an isolated fragment."""
+    backend = get_backend(dialect)
+    try:
+        schemas, data, sql = st.tabs(["Tables", "Data", "Last SQL"], key=f"tabs-{dialect}-{database}",
+                                     on_change="rerun")
+        if schemas.open or data.open:
+            schema = (cloud_schema if cloud_schema is not None
+                      else sqlite_schema(database, *sqlite_file_stamp(database)) if dialect == "sqlite"
+                      else backend.get_schema(database))
+            tables = {name: entry for name, entry in schema.items() if entry["kind"] != "index"}
+        if schemas.open:
+            with schemas:
+                tables_tab(backend, database, tables, run.get("changed_tables", {}))
+        if data.open:
+            with data:
+                data_tab(backend, database, tables)
+        if sql.open:
+            with sql:
+                if run.get("sql"):
+                    st.caption("Verified and executed" if run["status"] == "done" else "Draft SQL from the last run")
+                    st.code(sql_text(run["sql"]), language="sql")
+                else:
+                    explorer_preview("No SQL run yet", "SQL from the latest run on this database will appear here.")
+    except BackendError as exc:
+        st.error(str(exc))
+    except (SQLiteError, OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not read %s: %s", database, exc)
+        st.error("This database or view could not be read. Check that it is a valid, available SQLite file.")
 
 
 def draw_panel(locked: bool) -> None:
     backend = get_backend(st.session_state.get("backend", "sqlite"))
     postgres = backend.dialect == "postgres"
     try:
-        available = backend.list_databases()
+        available = backend.list_databases() if postgres else sqlite_databases(*workspace_stamp())
     except BackendError as exc:
         available = []
         st.error(str(exc))
-    database = pick_database(locked, backend, available)
+    with st.container(key="explorer-toolbar", horizontal=True, vertical_alignment="bottom", gap="xsmall"):
+        database = pick_database(locked, backend, available)
+        if st.button("", key="explorer-refresh", icon=":material/refresh:",
+                     help="Refresh databases and schema", disabled=locked):
+            invalidate()
+            st.rerun()
     cloud_schema = None
     if postgres and database:
         from db.backends.postgres_backend import BACKUP_NOTICE, PREVIEW_NOTICE
@@ -180,30 +229,7 @@ def draw_panel(locked: bool) -> None:
     run = st.session_state.last_run or {}
     if run.get("database") != database:
         run = {}
-    try:
-        if not postgres and database == demo.NAME:
-            sample_query(locked)
-        latest_result(run)
-        schemas, data, sql = st.tabs(["Tables", "Data", "Last SQL"], key=f"tabs-{backend.dialect}-{database}",
-                                     on_change="rerun")
-        if schemas.open or data.open:
-            schema = cloud_schema if cloud_schema is not None else backend.get_schema(database)
-            tables = {name: entry for name, entry in schema.items() if entry["kind"] != "index"}
-        if schemas.open:
-            with schemas:
-                tables_tab(backend, database, tables, run.get("changed_tables", {}))
-        if data.open:
-            with data:
-                data_tab(backend, database, tables)
-        if sql.open:
-            with sql:
-                if run.get("sql"):
-                    st.caption("Verified and executed" if run["status"] == "done" else "Draft SQL from the last run")
-                    st.code(sql_text(run["sql"]), language="sql")
-                else:
-                    explorer_preview("No SQL run yet", "SQL from the latest run on this database will appear here.")
-    except BackendError as exc:
-        st.error(str(exc))
-    except (SQLiteError, OSError, ValueError) as exc:
-        logging.getLogger(__name__).warning("Could not read %s: %s", database, exc)
-        st.error("This database or view could not be read. Check that it is a valid, available SQLite file.")
+    if not postgres and database == demo.NAME:
+        sample_query(locked)
+    latest_result(run)
+    explorer_tabs(backend.dialect, database, cloud_schema, run)

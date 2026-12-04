@@ -1,13 +1,15 @@
 from base64 import b64encode
+from functools import lru_cache
 from pathlib import Path
 
 import streamlit as st
 
 
-MARK = """<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
-  <ellipse cx="12" cy="5.5" rx="7" ry="3" stroke="currentColor" stroke-width="1.6"/>
-  <path d="M5 5.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6M5 11.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"
-        stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+MARK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <path d="M12 2.5 20.5 7.2 12 11.5 3.5 7.2 12 2.5Z" fill="currentColor" fill-opacity=".16"/>
+  <path d="M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2L12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M3.5 7.2 12 11.5l8.5-4.3M12 11.5v10" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M3.5 12 12 16.3 20.5 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" opacity=".82"/>
 </svg>"""
 
 EXPLORER_ART = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 304 124" fill="none">
@@ -36,8 +38,13 @@ EXPLORER_ART = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 304 124" 
 </svg>"""
 
 
+@lru_cache(maxsize=1)
+def _load_studio_css() -> str:
+    return Path(__file__).with_name("studio.css").read_text(encoding="utf-8")
+
+
 def apply_styles() -> None:
-    st.html(Path(__file__).with_name("studio.css"))
+    st.html(f"<style>{_load_studio_css()}</style>")
 
 
 def svg_image(svg: str, class_name: str = "") -> str:
@@ -47,7 +54,7 @@ def svg_image(svg: str, class_name: str = "") -> str:
 
 def brand() -> None:
     st.html(f'<div class="studio-brand"><span class="studio-brand-mark">{svg_image(MARK)}</span>'
-            '<span>DB Agent</span><span class="studio-brand-label">SQL STUDIO</span></div>')
+            '<span>Quarry DB</span><span class="studio-brand-label">SQL STUDIO</span></div>')
 
 
 def welcome() -> None:

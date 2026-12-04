@@ -1,6 +1,6 @@
 # Supabase connection details
 
-DB Agent can use this Supabase PostgreSQL source alongside its default SQLite workspace.
+Quarry DB can use this Supabase PostgreSQL source alongside its default SQLite workspace.
 
 ## Set up the database connection
 
@@ -34,7 +34,7 @@ Passwords are masked as `***` in every message it prints.
 
 Exit code `0` means connected; `1` means the check failed.
 
-## Using Supabase in DB Agent
+## Using Supabase in Quarry DB
 
 1. Start Streamlit and choose **Supabase (cloud)** under **Data source**.
 2. Open **Tables** or **Data** to inspect `agent_data`. In chat, ask for a query or a change to a table in that schema.
@@ -46,4 +46,4 @@ The explorer caches Supabase schema and connection status for up to 15 seconds a
 
 Write previews support ordinary managed tables. Custom triggers, rewrite rules, partitioned or foreign tables, inheritance, and foreign keys with cross-schema references or automatic update/delete actions require a different preview strategy. The app restricts generated SQL to `agent_data` and supports `DB_MODE=read` for a query-only deployment.
 
-Recovery depends on your Supabase plan's backups or point-in-time recovery. DB Agent saves local backups for SQLite only.
+Recovery depends on your Supabase plan's backups or point-in-time recovery. Quarry DB saves local backups for SQLite only.

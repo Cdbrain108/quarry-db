@@ -50,8 +50,9 @@
   background: linear-gradient(120deg, #273b60, #252c4a); border-color: #40557b;
 }
 .st-key-studio-controls [role="radiogroup"] label p { font-size: .79rem; white-space: nowrap; }
-.st-key-studio-controls button { background: #1a253c; white-space: nowrap; }
+.st-key-studio-controls button { background: #1a253c; white-space: nowrap; transition: border-color .15s ease, background-color .15s ease, transform .12s ease; }
 .st-key-studio-controls button:not(:disabled):hover { border-color: #627eb0; background: #233653; }
+.st-key-studio-controls button:not(:disabled):active { transform: translateY(1px); }
 .st-key-source-note { max-width: 12rem; }
 .st-key-source-note [data-testid="stCaptionContainer"] p { font-size: .7rem; line-height: 1.25; }
 
@@ -161,9 +162,21 @@
 .studio-schema-overview strong { color: var(--studio-cyan); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .studio-schema-overview span { color: var(--studio-muted); font-size: .76rem; }
 .st-key-query-result [data-testid="stDataFrame"] { border: 1px solid var(--studio-line); border-radius: .5rem; }
-.st-key-explorer-body [data-testid="stSelectbox"] [data-baseweb="select"] > div { border-color: #354969; }
+.st-key-explorer-toolbar { align-items: flex-end; }
+.st-key-explorer-toolbar [data-testid="stSelectbox"] { flex: 1 1 auto; min-width: 0; }
+.st-key-explorer-refresh { flex: 0 0 auto; }
+.st-key-explorer-refresh button {
+  min-height: 2.5rem; min-width: 2.5rem; padding: .4rem;
+  border-color: #354969; background: #162238; color: var(--studio-muted);
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease, transform .12s ease;
+}
+.st-key-explorer-refresh button:not(:disabled):hover {
+  border-color: #627eb0; background: #213250; color: var(--studio-text);
+}
+.st-key-explorer-refresh button:not(:disabled):active { transform: scale(.96); }
+.st-key-explorer-body [data-testid="stSelectbox"] [data-baseweb="select"] > div { border-color: #354969; transition: border-color .15s ease; }
 .st-key-explorer-body [role="tablist"] { gap: .25rem; }
-.st-key-explorer-body [role="tab"] { padding-inline: .85rem; border-radius: .5rem .5rem 0 0; }
+.st-key-explorer-body [role="tab"] { padding-inline: .85rem; border-radius: .5rem .5rem 0 0; transition: background-color .15s ease, color .15s ease; }
 .st-key-explorer-body [role="tab"]:hover { background: #1a2942; }
 .st-key-explorer-body [role="tab"][aria-selected="true"] { color: var(--studio-accent); background: #7fa8fd18; }
 /* Keep the preview visible while preventing widget reruns from interrupting the agent. */
