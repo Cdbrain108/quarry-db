@@ -1,65 +1,48 @@
 # Quarry DB setup
 
-## Deploy on Streamlit Community Cloud
+## Run the React workspace locally
 
-1. From [share.streamlit.io](https://share.streamlit.io), create an app with repository `Cdbrain108/quarry-db`, branch `main`, and main file path `app.py`.
-2. In **Advanced settings**, select **Python 3.12** and deploy. With no secrets, the SQLite sample database and sales report work immediately.
-3. To connect a model and Supabase, set **App settings → Sharing** to **Only specific people can view this app** before adding live credentials. Viewers share the configured database access and model quota. In **App settings → Secrets**, paste the following as top-level TOML keys, substituting your own values:
-
-   ```toml
-   LLM_PROVIDER = "gemini"
-   GEMINI_API_KEY = "your-gemini-api-key"
-
-   # Optional Groq fallback (enable both lines together).
-   # LLM_FALLBACK_PROVIDERS = "groq"
-   # GROQ_API_KEY = "your-groq-api-key"
-
-   # Optional Supabase connection (enable all three lines together).
-   # DATABASE_URL = "postgresql://<role>.<project-ref>:<encoded-password>@<session-pooler-host>:5432/postgres?sslmode=require"
-   # DB_SCHEMA = "agent_data"
-   # DB_MODE = "readwrite"
-   ```
-
-4. Reboot the app from its menu. Verify **Load sample database → Run sample sales report**, then send a chat request. If you enabled Supabase, select **Supabase (cloud)** and check the access badge and tables. See [Supabase setup](SUPABASE_SETUP.md) for the pooler and grants.
-
-Streamlit Community Cloud’s local filesystem is ephemeral. SQLite files, backups, and chat history can disappear when the app restarts or redeploys. Use Supabase for persistent data. Keep `.env` and `.streamlit/secrets.toml` out of Git.
-
-## Run locally
-
-With Python 3.12, run the following in PowerShell:
+Use Python 3.12 and Node.js 20.19+ or 22.12+ (LTS recommended). From the repository root in PowerShell:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn web.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open [localhost:8501](http://localhost:8501). **Load sample database** creates `retail_demo` with products, customers, and orders. **Run sample sales report** runs a built-in query without a model key. For the terminal interface, run `.\.venv\Scripts\python.exe -m agent.cli`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose **Try sample data** to load `retail_demo` and run the sales report without a model key. Use **Open workspace** to start with your own databases or files. FastAPI serves the built React app and its API from the same port.
 
-SQLite files are in `workspace/` by default. To use an existing database, place a closed `.db` file with a lowercase name such as `sales_2026.db` there, or set `WORKSPACE_DIR`. The app keeps up to 20 backups in `workspace/.backups/`. To restore a backup manually, close database connections and copy a verified backup into the workspace under a distinct `.db` name.
+### Development with Vite
+
+Leave FastAPI running on port `8000`, then run `npm.cmd --prefix frontend run dev` in a second terminal. Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite hot-reloads UI changes and proxies `/api` requests to FastAPI. Start Uvicorn with `--reload` if you also want backend reloads. On macOS/Linux, use `npm` instead of `npm.cmd` and `.venv/bin/python` instead of the Windows Python path.
+
+### Local databases and file imports
+
+- SQLite needs no configuration. Put an existing SQLite `.db` file with a lowercase name such as `sales_2026.db` in `workspace/`, or set `WORKSPACE_DIR` and restart. Chat and approval state are held in memory per browser session; SQLite files survive backend restarts.
+- Use **Import files** or the paperclip to import up to eight files, 15 MiB combined. CSV and TSV must use UTF-8 and a header row. Each nonempty Excel `.xlsx` sheet uses its first populated row as headers and imports cached cell values. JSON must be a nonempty array of objects with scalar values; flatten nested objects and arrays first.
+- Each batch creates and selects a separate SQLite database, even if the current source is Supabase. File or sheet names become table names, and headers become column names. Names are normalized and duplicates are numbered. The batch can contain up to 30 tables and 100,000 rows, with up to 150 columns per table. If a file fails validation, no database is created.
+- The app keeps up to 20 pre-write SQLite backups in `workspace/.backups/`. To restore a backup manually, close database connections and copy a verified backup into the workspace under a distinct `.db` name.
 
 ### Connect Supabase
 
-Add `DATABASE_URL`, `DB_SCHEMA=agent_data`, and `DB_MODE=readwrite` to `.env` locally or Streamlit Secrets when hosted. Use `DB_MODE=read` for browsing and queries. Restart the app and choose **Supabase (cloud)** under **Data source**. See [Supabase setup](SUPABASE_SETUP.md) for connection details, role requirements, and how write previews work.
+Set `DATABASE_URL` to the IPv4 Session pooler connection string (port `5432` with `sslmode=require`), `DB_SCHEMA=agent_data`, and `DB_MODE=readwrite` in the backend `.env`. Use `DB_MODE=read` for browsing and queries only. Restart FastAPI and choose **Supabase (cloud)** under **Data source**. See [Supabase setup](SUPABASE_SETUP.md) for role requirements and write previews.
 
 ### Connect a chat model
 
-For local use, copy `.env.example` to `.env`. Fill in the credentials for the provider and restart the server. Existing environment variables take precedence over `.env`.
+If `.env` does not exist, copy `.env.example` to `.env`. Add `GEMINI_API_KEY` and optionally `GROQ_API_KEY`, then restart FastAPI. The example uses Gemini first and Groq as the fallback. Keep model keys and database credentials in `.env` on the backend. Existing environment variables take precedence over `.env`.
 
 | Provider | Settings |
 | --- | --- |
-| AgentRouter (default) | `LLM_PROVIDER=agentrouter`, `AGENTROUTER_API_KEY`. Default model `deepseek-v4.1-flash` |
 | Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`. Default model `gemini-3.1-flash-lite` |
 | Groq | `LLM_PROVIDER=groq`, `GROQ_API_KEY`. Default model `openai/gpt-oss-20b` |
+| AgentRouter | `LLM_PROVIDER=agentrouter`, `AGENTROUTER_API_KEY`. Default model `deepseek-v4.1-flash` |
 | Mistral | `LLM_PROVIDER=mistral`, `MISTRAL_API_KEY`. Default model `mistral-small-latest` |
 | OpenAI | `LLM_PROVIDER=openai`, `OPENAI_API_KEY`. Default model `gpt-4o-mini` |
 | OpenAI-compatible endpoint | `LLM_PROVIDER=openai-compatible`, `LLM_MODEL`, `LLM_BASE_URL`, `OPENAI_API_KEY` (the endpoint’s token) |
 
-Leave `LLM_MODEL` blank to use the provider’s default. When switching providers, update `LLM_PROVIDER`, clear any previous model override, and restart the app.
-
-`LLM_FALLBACK_PROVIDERS=groq,mistral` tries those providers in order if the primary fails. A configured `MISTRAL_ALTERNATE_API_KEY` follows the primary Mistral key. Each fallback uses its own model and key. It receives the same input as the primary: the chat request, relevant schema, generated SQL, and execution summaries. **Last run activity** shows which route succeeded.
-
-`LLM_STRUCTURED_METHOD` defaults to `json_mode`. Use `json_schema` or `function_calling` if your endpoint supports it. Set `LLM_USE_RESPONSES=true` for models that require the Responses API.
+Leave `LLM_MODEL` blank to use the provider’s default. `LLM_FALLBACK_PROVIDERS=groq,mistral` tries those providers in order if the primary fails. Each fallback receives the same input as the primary: the request, relevant schema, generated SQL, and execution summaries. **Last run activity** shows the route that succeeded. `LLM_STRUCTURED_METHOD` defaults to `json_mode`; other supported modes are `json_schema` and `function_calling`. Set `LLM_USE_RESPONSES=true` if the endpoint requires the Responses API.
 
 ## Tests
 

@@ -17,7 +17,7 @@ PROVIDERS = {
     "openai": ("OPENAI_API_KEY", None),
     "openai-compatible": ("OPENAI_API_KEY", None),
 }
-FALLBACK_PROVIDERS = {"gemini", "groq", "mistral"}
+FALLBACK_PROVIDERS = {"gemini", "groq", "mistral", "openai", "agentrouter"}
 MODEL_LIMIT_ERROR = "The model call limit was reached. Try a smaller request."
 MODEL_AUTH_ERROR = "Model authentication failed"
 
@@ -39,7 +39,7 @@ def get_llm(route: str | None = None):
     _, url = PROVIDERS[provider]
     api_key = config.get_setting(key_name)
     if not api_key:
-        raise ModelError(f"Set `{key_name}` in Streamlit Secrets or `.env` and restart the app. "
+        raise ModelError(f"Set `{key_name}` in `.env` and restart the app. "
                          "You can still browse databases or run the SQLite sample report.")
     if provider in {"agentrouter", "openai", "openai-compatible"}:
         url = config.get_setting("LLM_BASE_URL") or url
@@ -52,7 +52,7 @@ def get_llm(route: str | None = None):
     if method not in {"json_mode", "json_schema", "function_calling"}:
         raise ModelError("Set LLM_STRUCTURED_METHOD to json_mode, json_schema, or function_calling.")
     return ChatOpenAI(
-        model=model, api_key=api_key, base_url=url, timeout=35, max_retries=0,
+        model=model, api_key=api_key, base_url=url, timeout=45, max_retries=0,
         use_responses_api=provider not in FALLBACK_PROVIDERS
         and config.get_setting("LLM_USE_RESPONSES", "false").lower() == "true",
     )
@@ -95,7 +95,7 @@ def invoke_structured(llm, schema, instructions: str, context: dict, calls: int,
             return None, calls, MODEL_LIMIT_ERROR, preferred
         if error.startswith(MODEL_AUTH_ERROR):
             key_name = key_name_for_route(route)
-            error += (f" Check `{key_name}` and `LLM_PROVIDER` in Streamlit Secrets or `.env`, then restart the app. "
+            error += (f" Check `{key_name}` and `LLM_PROVIDER` in `.env`, then restart the app. "
                       "You can still use Show tables or browse the database in the explorer.")
         errors.append(error)
     if len(errors) == 1:
@@ -132,7 +132,8 @@ def invoke_on_route(model, schema, system: str, body: str, calls: int, *, has_fa
                 return None, calls, "The model isn't available at this endpoint. Check LLM_MODEL and LLM_BASE_URL."
             if code is not None and code < 500 and code not in {408, 429}:
                 return None, calls, f"The model gateway rejected the request (HTTP {code}). Check the model and structured-output settings."
-            if has_fallback or api_retries >= 2:
+            max_retries = 1 if (has_fallback and code != 429) else (0 if has_fallback else 2)
+            if api_retries >= max_retries:
                 if code == 429:
                     return None, calls, "The model provider reported a rate or usage limit. Check the API key's quota or try again later."
                 return None, calls, "The model service did not respond. Try again in a moment."

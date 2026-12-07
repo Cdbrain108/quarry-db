@@ -40,3 +40,16 @@ def test_result_limit_all_rows_warning_and_rename(school, monkeypatch):
                                    "SELECT * FROM graduates ORDER BY id"])
     assert result.ok and result.truncated and len(result.rows) == 2
     assert result.risk == "destructive" and "affected every row" in result.warnings[0]
+
+
+def test_large_db_uses_fast_copy_without_timeout(school, monkeypatch, tmp_path):
+    from db import sandbox as sandbox_mod
+
+    monkeypatch.setattr("config.OLAP_CACHE_MIN_BYTES", 1)
+    monkeypatch.setattr("config.SANDBOX_TIMEOUT_SEC", 0.0001)
+    target = tmp_path / "copy.db"
+    sandbox_mod.copy_database(school, target, timeout_sec=0.0001)
+    assert target.exists() and row_count(target, "students") == 3
+    ok_res = run_in_sandbox(target, ["DELETE FROM students WHERE id = 1"])
+    assert ok_res.ok and row_count(target, "students") == 2
+

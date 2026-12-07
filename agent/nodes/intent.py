@@ -12,7 +12,11 @@ BULK_DROP_COMMAND = re.compile(
     re.IGNORECASE,
 )
 GREETINGS = re.compile(r"(?:hi|hello|hey|good (?:morning|afternoon|evening))[.!?]*", re.IGNORECASE)
-IDENTITY = re.compile(r"(?:who are you|what are you)[.!?]*", re.IGNORECASE)
+IDENTITY = re.compile(r"(?:who are you|what are you|what can you do|tell me about yourself)[.!?]*", re.IGNORECASE)
+CREATOR = re.compile(
+    r"(?:who\s+(?:made|created|built|owns|developed)\s+you|who\s+is\s+(?:your|the)\s+(?:owner|creator|author|maker|developer|founder))[.!?]*",
+    re.IGNORECASE,
+)
 CREATE_DATABASE = re.compile(
     r"(?:(?:yes|yeah|yep|sure|please|(?:can|could|would)\s+you)[,\s]+)*"
     r"(?:(?:just|only)\s+)?create\s+"
@@ -30,6 +34,24 @@ LIST_TABLES = re.compile(
     r"(?:(?:show|list|what (?:about|abt|abu))\s+(?:(?:my|all|the)\s+)?tables"
     r"|(?:what|which) tables (?:are available|are there))"
     r"(?: in (?:this database|(?P<supabase>(?:the )?agent_data(?: schema)?)))?[.!?]*",
+    re.IGNORECASE,
+)
+EXPLAIN_SCHEMA = re.compile(
+    r"(?:what\s+(?:is|are|about|kind(?:a|\s+of)|type\s+of)\s+(?:this|that|the)?\s*(?:databas[a-z]*|db|schema|data)(?:\s+(?:is|for|about))?"
+    r"|what\s+(?:does|is\s+in|is\s+inside)\s+(?:this|that|the)\s+(?:databas[a-z]*|db|schema|tables?)"
+    r"|(?:explain|describe|summarize)\s+(?:this|that|the)?\s*(?:databas[a-z]*|db|schema|tables?|relationships?)"
+    r"|how\s+(?:are|do)\s+(?:they|the\s+tables|these\s+tables|tables)\s+(?:in\s+(?:this|that|the)\s+(?:databas[a-z]*|db)\s+)?(?:relat(?:e|ed)|connect(?:ed)?|link(?:ed)?|join(?:ed)?)"
+    r"|tell\s+(?:me\s+)?about\s+(?:this|that|the|all\s+those|these)?\s*(?:databas[a-z]*|db|schema|tables?))",
+    re.IGNORECASE,
+)
+ROW_QUERY_HINTS = re.compile(
+    r"\b(?:how\s+many|count|sum|avg|average|min|max|top|bottom|highest|lowest|where|filter|rows?|records?|select|total)\b",
+    re.IGNORECASE,
+)
+CONVERSATION_QA = re.compile(
+    r"(?:which\s+table\s+did\s+i|what\s+(?:table|database|query|sql)\s+did\s+i|what\s+did\s+i\s+(?:just\s+)?ask"
+    r"|why\s+did\s+(?:that|it)\s+(?:fail|error|happen|time\s*out)"
+    r"|(?:explain|summarize|repeat)\s+(?:the\s+|that\s+)?(?:previous|last)\s+(?:query|sql|result|answer|error))",
     re.IGNORECASE,
 )
 
@@ -81,7 +103,9 @@ def task_context(state) -> dict:
 def intent_check(state, llm):
     request = state["user_request"].strip()
     if GREETINGS.fullmatch(request):
-        return {"intent": "not_db"}
+        return {"intent": "not_db", "db_action": "greeting"}
+    if CREATOR.fullmatch(request):
+        return {"intent": "not_db", "db_action": "creator"}
     if IDENTITY.fullmatch(request):
         return {"intent": "not_db", "db_action": "identity"}
     if LIST_DATABASES.fullmatch(request):
@@ -89,17 +113,35 @@ def intent_check(state, llm):
     tables_request = LIST_TABLES.fullmatch(request)
     if tables_request and (state.get("backend") == "postgres" or not tables_request.group("supabase")):
         return {"intent": "data_question", "db_action": "list_tables"}
+    if EXPLAIN_SCHEMA.search(request) and not ROW_QUERY_HINTS.search(request):
+        return {"intent": "data_question", "db_action": "explain_schema"}
+    if state.get("messages") and CONVERSATION_QA.search(request):
+        return {"intent": "data_question", "db_action": "conversation_qa"}
     if BULK_DROP_COMMAND.fullmatch(request):
         return {"intent": "db_task", "db_action": "drop_multiple"}
     creation = parse_create_database(request)
     if creation:
         return {"intent": "db_task", "db_action": "create", "requested_db": creation[0]}
     instructions = prompts.POSTGRES_INTENT if state.get("backend") == "postgres" else prompts.INTENT
-    result, calls, error, route = invoke_structured(llm, IntentResult, instructions, {
+    payload = {
         "request": state["user_request"], "recent_messages": state.get("messages", []),
         "selected_database": state["active_db"],
-    }, state["model_calls"], state.get("model_route"))
+    }
+    if state.get("selected_context"):
+        payload["selected_context"] = state["selected_context"]
+    elif state.get("selected_tables"):
+        payload["selected_tables"] = state["selected_tables"]
+    result, calls, error, route = invoke_structured(
+        llm, IntentResult, instructions, payload, state["model_calls"], state.get("model_route")
+    )
     if error:
+        lowered = request.lower()
+        if any(k in lowered for k in ("database", "databases", "dbs")) and any(k in lowered for k in ("list", "show", "which", "what", "available")):
+            return {"model_calls": calls, "model_route": route, "intent": "db_task", "db_action": "list"}
+        if any(k in lowered for k in ("table", "tables")) and any(k in lowered for k in ("list", "show", "which", "what", "in ")):
+            return {"model_calls": calls, "model_route": route, "intent": "data_question", "db_action": "list_tables"}
+        if any(k in lowered for k in ("schema", "columns", "describe", "explain", "summary", "tell me about", "overview", "dataset")):
+            return {"model_calls": calls, "model_route": route, "intent": "data_question", "db_action": "explain_schema"}
         return {"model_calls": calls, "model_route": route, "status": "failed", "last_error": error}
     return {"model_calls": calls, "model_route": route, "intent": result.intent, "requested_db": result.requested_db,
             "db_action": result.db_action}

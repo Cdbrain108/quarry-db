@@ -121,7 +121,7 @@ def connect(readonly: bool = False, schema: str | None = None) -> Iterator[psyco
     """Open a short-lived connection with search_path restricted to one schema."""
     url = get_url()
     if not url:
-        raise SupabaseConnectionError("Set DATABASE_URL in .env or Streamlit secrets.")
+        raise SupabaseConnectionError("Set DATABASE_URL in .env.")
     validate_url(url)
     target_schema = get_schema(schema)
     conn = psycopg.connect(
@@ -152,7 +152,7 @@ def check_connection(mode: str | None = None, schema: str | None = None, *,
         target_mode = get_mode(mode)
         target_schema = get_schema(schema)
         if not url:
-            raise SupabaseConnectionError("Set DATABASE_URL in .env or Streamlit secrets.")
+            raise SupabaseConnectionError("Set DATABASE_URL in .env.")
         validate_url(url)
         session = (nullcontext(connection) if connection is not None else
                    connect(readonly=target_mode == "read", schema=target_schema))

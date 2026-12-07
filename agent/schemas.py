@@ -39,4 +39,4 @@ class SqlResult(ModelOutput):
 
 
 class ResponseResult(ModelOutput):
-    message: str = Field(min_length=1, max_length=600)
+    message: str = Field(min_length=1, max_length=4000)

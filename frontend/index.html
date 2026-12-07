@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Quarry DB turns everyday questions into checked SQL. Bring a file or connect a database and explore your data in one workspace." />
+    <meta name="theme-color" content="#050608" />
+    <meta name="color-scheme" content="dark light" />
+    <link id="quarry-icon" rel="icon" href="/quarry-logo.png" type="image/png" />
+    <title>Quarry DB — Get to the data</title>
+    <script>
+      (() => {
+        let saved = null;
+        try { saved = localStorage.getItem('quarry.theme'); } catch { /* Storage can be unavailable in private contexts. */ }
+        const theme = saved === 'day' || saved === 'night' ? saved : 'night';
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'night' ? '#050608' : '#f7f8fb');
+      })();
+    </script>
+    <style>
+      html { background: #f7f8fb; color-scheme: light; }
+      html[data-theme="night"] { background: #050608; color-scheme: dark; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

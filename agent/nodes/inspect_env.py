@@ -6,6 +6,7 @@ from agent.nodes.intent import parse_create_database
 from db.backends import get_backend
 from db.backends.base import BackendError
 from db.backends.sqlite_backend import SQLiteBackend
+from db.discovery import build_sqlite_catalog, discover_context, infer_cross_db_links
 from db.manager import clean_identifier
 
 
@@ -119,9 +120,81 @@ def inspect_env(state):
         if read_only and (action in {"create", "drop"} or (action != "list_tables" and not available)):
             return {**updates, "status": "failed", "last_error": READ_ACTION_ERROR}
         target = requested or (state["active_db"] if state["active_db"] in available else None)
+        selected_ctx = {
+            db: tables for db, tables in (state.get("selected_context") or {}).items()
+            if db in available
+        }
+        if not requested and selected_ctx:
+            if len(selected_ctx) == 1:
+                target = next(iter(selected_ctx))
+            else:
+                req_lower = state["user_request"].lower()
+                matched_dbs = [
+                    db for db, tables in selected_ctx.items()
+                    if re.search(rf"\b{re.escape(db.lower())}\b", req_lower)
+                    or any(re.search(rf"\b{re.escape(t.lower())}\b", req_lower) for t in tables)
+                ]
+                if len(matched_dbs) == 1:
+                    target = matched_dbs[0]
+                elif read_only and action is None:
+                    # Multiple databases matched or cross-DB merge requested -> activate DuckDB Federated Mode
+                    fed_dbs = matched_dbs if len(matched_dbs) >= 2 else list(selected_ctx.keys())
+                    catalog = {db: build_sqlite_catalog().get(db, {"schema": backend.get_schema(db), "counts": {}}) for db in fed_dbs}
+                    fed_schema = {}
+                    for db_name in fed_dbs:
+                        wanted = {t.lower() for t in selected_ctx.get(db_name, [])}
+                        for tbl, meta in catalog[db_name]["schema"].items():
+                            if meta.get("kind") == "index":
+                                continue
+                            if wanted and tbl.lower() not in wanted:
+                                continue
+                            fed_schema[f"{db_name}.{tbl}"] = meta
+                    updates.update(
+                        target_db=" + ".join(fed_dbs),
+                        federated_dbs=fed_dbs,
+                        federated_schema=fed_schema,
+                        cross_db_links=infer_cross_db_links(catalog),
+                        schema=fed_schema,
+                        live_schema=fed_schema,
+                    )
+                    return updates
+                elif target not in selected_ctx:
+                    target = next(iter(selected_ctx))
+        elif not requested and read_only and action is None and state.get("auto_discover") and not selected_ctx and available:
+            catalog = build_sqlite_catalog()
+            discovery = discover_context(state["user_request"], catalog, None, target)
+            if discovery["mode"] == "federated" and len(discovery["databases"]) >= 2:
+                fed_dbs = discovery["databases"]
+                fed_schema = {}
+                for db_name in fed_dbs:
+                    wanted = {t.lower() for t in discovery["tables_by_db"].get(db_name, [])}
+                    for tbl, meta in catalog[db_name]["schema"].items():
+                        if meta.get("kind") == "index":
+                            continue
+                        if wanted and tbl.lower() not in wanted:
+                            continue
+                        fed_schema[f"{db_name}.{tbl}"] = meta
+                updates.update(
+                    target_db=" + ".join(fed_dbs),
+                    federated_dbs=fed_dbs,
+                    federated_schema=fed_schema,
+                    cross_db_links=discovery["links"],
+                    schema=fed_schema,
+                    live_schema=fed_schema,
+                    auto_discovered=True,
+                )
+                return updates
+            if discovery["databases"]:
+                discovered_db = discovery["databases"][0]
+                if not target or discovery["tables_by_db"].get(discovered_db):
+                    target = discovered_db
+                    updates["auto_discovered"] = True
+                    discovered_tbls = discovery["tables_by_db"].get(discovered_db, [])
+                    if discovered_tbls:
+                        updates["selected_tables"] = discovered_tbls
         if not target and len(available) == 1:
             target = available[0]
-        if action == "list_tables" and not target:
+        if action in {"list_tables", "explain_schema"} and not target:
             return updates
         if action == "create":
             target = requested

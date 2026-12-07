@@ -1,12 +1,9 @@
 from contextlib import contextmanager
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import streamlit as st
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from streamlit.testing.v1 import AppTest
 
 from agent.graph import build_graph, pending_interrupt, thread_config
 from agent.schemas import IntentResult, PlanResult, SqlResult, Step
@@ -20,7 +17,6 @@ PLAN = [{"kind": "sql", "description": "Query students"}]
 DELETE = "DELETE FROM students WHERE id = 2"
 DELETE_STEP = Step(id=1, kind="sql", description="Delete student 2",
                    write_actions=[{"operation": "DELETE", "object_name": "students"}])
-APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 @pytest.mark.parametrize("statement", [
@@ -200,32 +196,6 @@ def test_graph_supabase_data_question_rejects_a_write_before_preview(remote, scr
     assert all(conn.readonly and (DELETE, True) not in conn.commands for conn in connections)
 
 
-def test_supabase_explorer_caches_schema_and_refreshes_after_invalidation(remote, monkeypatch):
-    _, connections = remote
-    from ui.cache import invalidate, supabase_explorer
-
-    connection_checks = []
-    report = pg.supabase.ConnectionReport(url="postgres:***@host", mode="readwrite", schema="agent_data",
-                                          read_access=True, write_access=True, table_count=1)
-
-    def check_connection(*, schema, connection):
-        connection_checks.append(connection)
-        return report
-
-    monkeypatch.setattr(pg.supabase, "check_connection", check_connection)
-    invalidate()
-    try:
-        assert supabase_explorer(pg.TARGET) == (report, SCHEMA)
-        assert supabase_explorer(pg.TARGET) == (report, SCHEMA)
-        assert connection_checks == connections and len(connections) == 1
-
-        invalidate()
-        assert supabase_explorer(pg.TARGET) == (report, SCHEMA)
-        assert connection_checks == connections and len(connections) == 2
-    finally:
-        invalidate()
-
-
 @pytest.mark.parametrize("approval", ["approve", "cancel"])
 def test_graph_supabase_approval_and_result(remote, scripted_model, approval):
     database, _ = remote
@@ -281,69 +251,3 @@ def test_supabase_create_database_explains_source_choices(remote, scripted_model
     assert "SQLite (local)" in state["final_message"]
     assert not state["plan"] and not state["current_sql"] and not state["step_sql"]
     assert not connections and not model.calls
-
-
-def test_ui_can_run_without_supabase_configuration(monkeypatch):
-    monkeypatch.setattr(pg.supabase, "get_url", lambda: "")
-    page = AppTest.from_file(APP, default_timeout=25).run()
-    assert not page.exception and page.radio[0].disabled and page.radio[0].value == "sqlite"
-    assert page.radio[0].options == ["SQLite (local)", "Supabase (cloud)"]
-    assert any("Configure DATABASE_URL" in caption.value for caption in page.caption)
-    assert page.chat_input and not page.selectbox
-    next(button for button in page.button if button.label == "Open workspace").click().run()
-    assert page.selectbox[0].label == "Active database"
-    assert any(button.label == "Load sample database" for button in page.button)
-
-
-def test_ui_explores_supabase_and_keeps_source_locked_at_approval(remote, scripted_model, monkeypatch):
-    database, _ = remote
-    report = pg.supabase.ConnectionReport(url="postgres:***@host", mode="readwrite", schema="agent_data",
-                                          read_access=True, write_access=True, table_count=1)
-    monkeypatch.setattr(pg.supabase, "check_connection", lambda **_options: report)
-    model = scripted_model([
-        IntentResult(intent="data_question"), PlanResult(steps=[Step(id=1, **PLAN[0])]),
-        SqlResult(statements=["SELECT id FROM students"]),
-        IntentResult(intent="db_task"), PlanResult(steps=[DELETE_STEP]), SqlResult(statements=[DELETE]),
-    ])
-    graph = build_graph(InMemorySaver(), model)
-    monkeypatch.setattr("agent.graph.build_graph", lambda *_args: graph)
-    st.cache_resource.clear()
-    st.cache_data.clear()
-    try:
-        page = AppTest.from_file(APP, default_timeout=25).run()
-        assert page.radio[0].value == "sqlite"
-        page.radio[0].set_value("postgres").run()
-        assert not page.exception and page.selectbox[0].value == pg.TARGET
-        assert [tab.label for tab in page.tabs] == ["Tables", "Data", "Last SQL"]
-        assert any("Read-write" in caption.value for caption in page.caption)
-
-        next(button for button in page.button if button.label == "Show tables").click().run()
-        assert "`students`" in page.session_state.messages[-1]["content"] and not model.calls
-
-        page.chat_input[0].set_value("Show student IDs").run()
-        assert not page.exception and page.dataframe[0].value["id"].tolist() == [1, 2, 3]
-        assert page.session_state.last_run["sql"] == ["SELECT id FROM students"]
-
-        page.chat_input[0].set_value('Can you create a database named "School"').run()
-        assert not page.exception and page.session_state.pending_interrupt is None
-        blocked = page.session_state.messages[-1]
-        assert "SQLite (local)" in blocked["content"] and not blocked["sql"]
-        assert page.session_state.last_run is None and len(model.calls) == 3
-        assert page.session_state.messages[-3]["sql"] == ["SELECT id FROM students"]
-
-        page.chat_input[0].set_value("Delete student 2").run()
-        assert page.session_state.pending_interrupt["database"] == pg.TARGET and page.radio[0].disabled
-        assert any("does not save a separate backup" in caption.value for caption in page.caption)
-        next(button for button in page.button if button.label == "Reject").click().run()
-        page.chat_input[0].set_value("cancel").run()
-        assert not page.exception and database == [1, 2, 3] and not page.radio[0].disabled
-
-        page.radio[0].set_value("sqlite").run()
-        assert not page.exception and page.radio[0].value == "sqlite"
-        next(button for button in page.button if button.label == "Load sample database").click().run()
-        next(button for button in page.button if button.label == "Run sample sales report").click().run()
-        assert not page.exception and page.selectbox[0].value == "retail_demo"
-        assert page.dataframe[0].value.shape == (3, 3)
-    finally:
-        st.cache_resource.clear()
-        st.cache_data.clear()

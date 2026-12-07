@@ -3,4 +3,10 @@
 workspace/
 __pycache__/
 .pytest_cache/
-.streamlit/secrets.toml
+frontend/node_modules/
+frontend/dist/
+.firebase/
+.env.local
+.env.*.local
+*.key
+*.pem

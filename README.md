@@ -1,25 +1,29 @@
 # Quarry DB
 
-Quarry DB is a natural-language SQL workspace for local SQLite databases and Supabase PostgreSQL. You describe what you want to inspect or change in plain English, and a LangGraph agent plans the steps, validates the SQL with SQLGlot, tests it against a sandbox or rolled-back transaction, and asks for your approval before applying destructive changes.
+> **Live Demo:** [https://quarry-db.web.app](https://quarry-db.web.app) · **Architecture Deep-Dive:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-- **Live App:** `[Streamlit Community Cloud URL pending — add live link here]`
-- **Setup & Deployment:** [docs/SETUP.md](docs/SETUP.md)
+Quarry DB is a natural-language SQL workspace and multi-layer agentic data assistant for large local SQLite databases (including multi-million-row datasets like **TPC-H SF1** and **MovieLens 32M**), cross-database federated queries, and Supabase PostgreSQL. You ask questions or request changes in plain English, and a 12-node **LangGraph** state machine plans the steps, validates every query through **4 Guardians** and **SQLGlot**, accelerates analytical reads via an automatic **DuckDB `.olap_cache`**, isolates writes in a disposable sandbox, and pauses for **Human-in-the-Loop (HITL)** approval before applying destructive changes.
+
+- **Architecture & Workflow Guide:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Local Setup:** [docs/SETUP.md](docs/SETUP.md)
 - **Supabase Guide:** [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md)
 
 ---
 
-## What it does
+## Live Architecture & Key Capabilities
 
-- **Split-pane Streamlit studio (`app.py`):** Chat on the left; live database explorer on the right with table list, row previews, query results, and the exact SQL from the last run.
-- **Zero-key sample mode:** Load the built-in `retail_demo` SQLite database and run the sample sales report without configuring an LLM API key or external database.
-- **Dual database backends:** Switch between local SQLite files (`workspace/`) and a remote Supabase PostgreSQL schema (`agent_data` by default, with `read` or `readwrite` mode).
-- **Terminal CLI (`agent/cli.py`):** Run the same LangGraph workflow directly from the terminal (`python -m agent.cli`).
+- **Live Web App & Cloud Deployment:** Hosted on Firebase Hosting ([https://quarry-db.web.app](https://quarry-db.web.app)) backed by FastAPI + Uvicorn (`quarry-db.service`) running on a 4-vCPU / 15 GiB RAM GCP VM (`argus-samvaad-server`) behind an encrypted SSH tunnel and Nginx HTTPS reverse proxy (`https://34-59-2-73.sslip.io/quarry/`).
+- **DuckDB OLAP Cache (`.olap_cache`):** Any SQLite database `>= 50 MiB` (`OLAP_CACHE_MIN_BYTES`) automatically materializes a compressed columnar `.duckdb` snapshot in `workspace/.olap_cache/` keyed by source `size` and `mtime_ns`. Read-only `SELECT`s transpile via SQLGlot (`sqlite -> duckdb`) with adaptive host-RAM limits and disk spill, falling back transparently to SQLite if needed.
+- **4-Guardian Safety & Sandbox Engine:** Every SQL query passes AST inspection (`safety/sql_guard.py`, `safety/postgres_guard.py`), Guardian checks (`safety/guardians.py`), SQLite `set_authorizer` enforcement, and pre-write snapshot fingerprinting + backups before live execution.
+- **Human-in-the-Loop (HITL) in Chat & Cards:** Destructive operations pause at `confirm` via LangGraph `interrupt()`. You can approve, cancel, or type revision feedback directly inside the chat composer (`#workspace-prompt`) or via the Guardian review card.
+- **Conversation Memory & Error Recovery:** Retains `[db=...] [sql=...]` context across turns (including failed turns), routes conversational meta-questions directly via `conversation_qa`, and provides schema-grounded LLM explanations + offline database fallbacks during outages.
+- **Argus EDA Integration & File Imports:** Run instant exploratory data analysis on results (`agent/argus_analyst.py`), upload CSV/TSV/Excel/JSON files into SQLite, or query across multiple SQLite databases via DuckDB federation (`db/federated.py`).
 
 ---
 
 ## System Architecture & Request Flow
 
-Every chat request runs through a stateful LangGraph pipeline (`agent/graph.py`, `agent/routing.py`). The graph separates **understanding and planning** from **static verification**, **sandbox preview**, and **live execution**.
+The React app sends chat requests to a local FastAPI server. FastAPI runs the stateful LangGraph pipeline (`agent/graph.py`, `agent/routing.py`) and sends progress, review cards, and results back to the workspace. Model keys and the Supabase connection string are read by the backend. The graph separates **understanding and planning** from **static verification**, **sandbox preview**, and **live execution**.
 
 ```mermaid
 flowchart TD
@@ -27,7 +31,7 @@ flowchart TD
     intent_check -->|not_db / failed| respond[respond]
     intent_check -->|db request| inspect_env[inspect_env]
 
-    inspect_env -->|list / list_tables / failed| respond
+    inspect_env -->|list / list_tables / explain_schema / conversation_qa / failed| respond
     inspect_env -->|needs clarification| clarify[clarify]
     inspect_env -->|env ok| planner[planner]
 
@@ -81,9 +85,10 @@ flowchart TD
    - Verifies that `data_question` requests only produce read-only SQL.
    - Checks that actual table operations match the current plan step's declared `write_actions`.
    - On failure, feeds the exact error back to `generate_sql` (up to `MAX_SQL_ATTEMPTS = 3`).
-4. **Sandbox / Transactional Preview (`prepare_sandbox`, `sandbox_run`):**
-   - **SQLite:** Clones the target `.db` file into a disposable copy under `workspace/.sandbox/` and executes each step with a 5-second timeout (`SANDBOX_TIMEOUT_SEC`). Runtime errors loop back to `generate_sql` for self-healing retries.
-   - **Supabase PostgreSQL:** Runs read queries in a read-only transaction (with a 5-second statement timeout, 2-second lock timeout, and `search_path` pinned to `DB_SCHEMA`). Write previews replay inside a transaction that rolls back, measuring affected row counts without committing.
+4. **DuckDB OLAP Cache & Sandbox Preview (`prepare_sandbox`, `sandbox_run`, `db/olap_cache.py`):**
+   - **Zero-Copy Read-Only OLAP (`>= 50 MiB`):** Large SQLite files (`tpch_sf1.db`, `movielens_32m.db`) skip sandbox file copying for reads. SQLGlot transpiles queries to DuckDB and runs them against `workspace/.olap_cache/<db>.duckdb` (rebuilt automatically whenever source `size` or `mtime_ns` changes), with transparent fallback to read-only SQLite.
+   - **Write Sandboxing:** For writes/DDL on large DBs (`>= 50 MiB`), `copy_database` uses OS-level `shutil.copyfile` with extended timeouts (`120s`) and stale-sandbox cleanup retry; SQLite online `.backup()` is used when WAL files or locks are present. Runtime errors loop back to `generate_sql` for up to 3 self-healing attempts.
+   - **Supabase PostgreSQL:** Runs read queries in a read-only transaction (with a 5-second statement timeout, 2-second lock timeout, and `search_path` pinned to `DB_SCHEMA`). Write previews replay inside a rolled-back transaction to measure affected rows safely.
 5. **Risk Gate & Human-in-the-Loop (`risk_gate`, `confirm`):**
    See the safety section below.
 6. **Live Execution (`execute_real`, `respond`):**
@@ -135,14 +140,17 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 
 ```text
 .
-├── app.py                  # Streamlit split-pane workspace entrypoint
-├── config.py               # Environment / Streamlit Secrets settings and limits
-├── requirements.txt        # Runtime dependencies
+├── ARCHITECTURE.md         # Detailed 12-node LangGraph, 4-Guardian & OLAP cache guide
+├── firebase.json           # Firebase Hosting config (quarry-db.web.app)
+├── frontend/               # React + Vite landing page and workspace
+├── web/                    # FastAPI routes and chat sessions
+├── config.py               # Environment settings and limits
+├── requirements-core.txt   # Shared agent and database dependencies
+├── requirements-web.txt    # FastAPI runtime dependencies
 ├── requirements-dev.txt    # Test dependencies (pytest)
 ├── .env.example            # Example environment configuration
-├── .streamlit/
-│   └── config.toml         # Streamlit dark theme & client settings
 ├── agent/
+│   ├── argus_analyst.py    # Argus EDA result & follow-up analyst
 │   ├── cli.py              # Interactive terminal CLI
 │   ├── graph.py            # LangGraph StateGraph wiring and thread helpers
 │   ├── llm.py              # Provider configuration, structured output, fallbacks
@@ -150,27 +158,25 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 │   ├── routing.py          # Conditional edge routing between nodes
 │   ├── schemas.py          # Pydantic schemas for structured LLM outputs
 │   ├── state.py            # AgentState TypedDict and turn initializer
-│   └── nodes/              # Individual graph nodes (clarify, confirm, sandbox_run, etc.)
+│   └── nodes/              # 12 graph nodes (intent, inspect_env, planner, clarify, confirm, etc.)
 ├── db/
 │   ├── demo.py             # Built-in retail_demo SQLite generator
+│   ├── discovery.py        # Autonomous cross-database join & entity discovery
 │   ├── executor.py         # Transactional SQLite execution & drift checks
-│   ├── inspector.py        # Schema inspection helpers
+│   ├── federated.py        # Multi-DB federated DuckDB query runner
+│   ├── inspector.py        # Schema inspection & cached table row counts
+│   ├── import_files.py     # File-to-SQLite imports
 │   ├── manager.py          # Workspace, backup, and trash management
-│   ├── sandbox.py          # Disposable SQLite sandbox lifecycle
+│   ├── olap_cache.py       # Native DuckDB columnar cache (.olap_cache)
+│   ├── sandbox.py          # Disposable SQLite sandbox & authorizer lifecycle
 │   ├── supabase.py         # Supabase connection validator & CLI check
 │   └── backends/           # Backend abstraction (sqlite_backend, postgres_backend)
 ├── safety/
+│   ├── guardians.py        # 4-Guardian verification & federated SQL checks
 │   ├── sql_guard.py        # SQLGlot AST parser, risk classifier, SQLite rules
 │   └── postgres_guard.py   # PostgreSQL schema scoping & guardrails
-├── ui/
-│   ├── cache.py            # Cached schema & connection status helpers
-│   ├── chat.py             # Chat history, HITL approval UI, suggestion chips
-│   ├── intro.py            # Welcome / intro flow
-│   ├── panel.py            # Right-hand database explorer & Last SQL panel
-│   ├── studio.css          # Custom workspace styling
-│   └── styles.py           # SVG marks and HTML/CSS injection
 ├── docs/
-│   ├── SETUP.md            # Local setup, LLM config, and Streamlit Cloud deploy
+│   ├── SETUP.md            # Local setup, LLM config, and tests
 │   └── SUPABASE_SETUP.md   # Supabase session pooler, grants, and preview behavior
 └── tests/                  # Unit & integration tests (scripted LLM, no keys needed)
 ```
@@ -183,12 +189,13 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn web.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8501`. You can click **Load sample database → Run sample sales report** immediately without setting an API key.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and choose **Try sample data**. The report runs without an API key. For development with Vite hot reload, see [local setup](docs/SETUP.md#development-with-vite).
 
 ### 2. Run the terminal CLI
 
@@ -205,4 +212,4 @@ Tests use a scripted model and mocked connections, so no API key or live Supabas
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-For full configuration details (Streamlit Community Cloud deployment, LLM provider keys, and Supabase session pooler setup), see [docs/SETUP.md](docs/SETUP.md) and [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md).
+For file import rules and local model configuration, see [docs/SETUP.md](docs/SETUP.md). For database access and grants, see the [Supabase guide](docs/SUPABASE_SETUP.md).

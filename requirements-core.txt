@@ -3,8 +3,9 @@ langchain-core==1.6.9
 langchain-openai==1.7.0
 openai==3.35.1
 sqlglot==30.36.0
-streamlit==1.65.0
-pandas==3.0.6
 pydantic==2.12.5
 python-dotenv==1.2.3
 psycopg[binary]==3.3.9
+duckdb>=1.2.0
+pandas>=2.2.0
+numpy>=1.26.0

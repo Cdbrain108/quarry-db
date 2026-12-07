@@ -23,6 +23,7 @@ def confirm(state):
         "actions": [f"{actions[step['kind']]} {step['target_db']}" for step in state["plan"] if step["kind"] in actions],
         "effects": state["sandbox_effects"], "warnings": state["warnings"],
         "warning": warning, "backend": backend,
+        "guardian_report": state.get("guardian_report"),
     })
     if isinstance(decision, str):
         text = decision.strip().lower()

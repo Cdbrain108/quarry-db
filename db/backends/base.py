@@ -16,6 +16,7 @@ class PreviewContext:
     source_fingerprint: str | None = None
     risk: str = "read"
     expected_insert_count: int | None = None
+    readonly_mode: bool = False
 
 
 class DatabaseBackend(Protocol):

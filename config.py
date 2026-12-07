@@ -8,26 +8,12 @@ load_dotenv(ROOT / ".env")
 
 
 def get_setting(key: str, default: str = "") -> str:
-    """Read a setting from environment variables, falling back to Streamlit secrets."""
+    """Read a setting from environment variables, falling back to a default."""
     value = os.getenv(key)
     if value is not None:
         stripped = value.strip()
         if stripped:
             return stripped
-    try:
-        from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
-
-        if get_script_run_ctx(suppress_warning=True) is None:
-            return default
-        import streamlit as st
-
-        secret = st.secrets.get(key)
-        if secret is not None:
-            stripped = str(secret).strip()
-            if stripped:
-                return stripped
-    except Exception:
-        pass
     return default
 
 
@@ -35,6 +21,8 @@ WORKSPACE_DIR = (ROOT / get_setting("WORKSPACE_DIR", "workspace")).resolve()
 SANDBOX_DIR = WORKSPACE_DIR / ".sandbox"
 BACKUP_DIR = WORKSPACE_DIR / ".backups"
 TRASH_DIR = WORKSPACE_DIR / ".trash"
+OLAP_CACHE_DIR = WORKSPACE_DIR / ".olap_cache"
+OLAP_CACHE_MIN_BYTES = 50 * 1024 * 1024
 
 DEFAULT_LLM_MODELS = {
     "agentrouter": "deepseek-v4.1-flash",
@@ -55,6 +43,9 @@ UI_TABLE_PREVIEW_ROWS = 200
 DEFAULT_SAMPLE_ROWS = 10
 MAX_SAMPLE_ROWS = 100
 SANDBOX_TIMEOUT_SEC = 5.0
+READ_QUERY_TIMEOUT_SEC = 30.0
 REAL_EXEC_TIMEOUT_SEC = 10.0
+FEDERATED_TIMEOUT_SEC = 10.0
 MAX_BACKUPS = 20
+BULK_WRITE_CONFIRM_THRESHOLD = 100
 CONFIRM_ON = {"destructive"}

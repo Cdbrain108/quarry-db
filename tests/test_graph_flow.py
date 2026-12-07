@@ -366,7 +366,27 @@ def test_out_of_scope_skips_database_inspection(run_graph, monkeypatch):
     monkeypatch.setattr("agent.nodes.inspect_env.list_databases", unexpected)
     _, state, pending, fake = run_graph([IntentResult(intent="not_db")], request="What is the weather?")
     assert pending is None and state["status"] == "done" and state["results"] is None
-    assert "SQLite" in state["final_message"] and not fake.responses
+    assert "Sorry, I can't help you with that" in state["final_message"]
+    assert "databases" in state["final_message"] and not fake.responses
+
+
+def test_identity_creator_and_schema_explanation(school, run_graph):
+    _, id_state, id_pending, _ = run_graph([], request="who are you?")
+    assert id_pending is None and id_state["status"] == "done"
+    assert "Quarry DB" in id_state["final_message"] and "Wanna try me out?" in id_state["final_message"]
+
+    _, cr_state, cr_pending, _ = run_graph([], request="who made you?")
+    assert cr_pending is None and cr_state["status"] == "done"
+    assert "Anuj Kesharwani" in cr_state["final_message"]
+
+    _, sc_state, sc_pending, _ = run_graph(
+        [],
+        request="what is this database all about and how are they related?",
+    )
+    assert sc_pending is None and sc_state["status"] == "done"
+    assert "Tables & Counts" in sc_state["final_message"]
+    assert "students" in sc_state["final_message"]
+    assert "rows" in sc_state["final_message"]
 
 
 def test_clarification_and_model_limits(school, run_graph, monkeypatch):

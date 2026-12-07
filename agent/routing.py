@@ -6,7 +6,7 @@ def after_intent(state):
 
 
 def after_inspect(state):
-    if state["status"] == "failed" or state["db_action"] in {"list", "list_tables"}:
+    if state["status"] == "failed" or state["db_action"] in {"list", "list_tables", "explain_schema", "conversation_qa"}:
         return "respond"
     return "planner" if state["env_status"] == "ok" else "clarify"
 
@@ -34,7 +34,9 @@ def after_prepare_sandbox(state):
 
 
 def after_generate_sql(state):
-    return "respond" if state["status"] == "failed" else "static_check"
+    if state["status"] == "failed" or state.get("db_action") == "explain_schema":
+        return "respond"
+    return "static_check"
 
 
 def after_static_check(state):

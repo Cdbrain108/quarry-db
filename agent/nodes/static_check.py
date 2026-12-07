@@ -2,6 +2,7 @@ from sqlglot import exp
 
 import config
 from db.backends import get_backend
+from safety.guardians import validate_federated_sql
 from safety.sql_guard import DDL, WRITES, check, target_of
 
 
@@ -35,6 +36,16 @@ def statement_writes(expression, dialect):
 
 
 def static_check(state):
+    if state.get("federated_dbs"):
+        schemas_by_db = {db: {} for db in state["federated_dbs"]}
+        for fq_name, meta in (state.get("federated_schema") or state["schema"]).items():
+            if "." in fq_name:
+                db_name, tbl_name = fq_name.split(".", 1)
+                schemas_by_db.setdefault(db_name, {})[tbl_name] = meta
+        fed_result = validate_federated_sql(state["current_sql"], schemas_by_db)
+        if not fed_result.ok:
+            return retry_sql(state, fed_result.error)
+        return {"last_error": None}
     backend = get_backend(state.get("backend", "sqlite"))
     if backend.dialect == "postgres":
         _, schema = state["target_db"].split(":", 1)

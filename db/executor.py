@@ -133,7 +133,14 @@ def run_plan(target_db: str, plan_steps: list[dict], sql_batches: list[list[str]
                 if creating:
                     stage = make_sandbox(None)
                 writable = creating or risk != "read"
-                with transaction(stage or path, config.REAL_EXEC_TIMEOUT_SEC, writable=writable) as conn:
+                exec_timeout = config.REAL_EXEC_TIMEOUT_SEC
+                if not creating and writable:
+                    try:
+                        if path.exists() and path.stat().st_size >= config.OLAP_CACHE_MIN_BYTES:
+                            exec_timeout = max(exec_timeout, 120.0)
+                    except OSError:
+                        pass
+                with transaction(stage or path, exec_timeout, writable=writable) as conn:
                     if not creating and writable:
                         # BEGIN IMMEDIATE holds other writers out while the online backup reads the pre-write state.
                         snapshot = make_sandbox(path)
