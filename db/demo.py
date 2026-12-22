@@ -1,9 +1,13 @@
+import json
+
+import config
 from db.executor import run_plan
-from db.manager import database_exists, database_path
-from db.sandbox import drop_sandbox, make_sandbox, run_in_sandbox
+from db.manager import database_exists, database_path, require_writes, writes_enabled
+from db.sandbox import drop_sandbox, make_sandbox, run_in_sandbox, run_readonly_query
 
 
 NAME = "retail_demo"
+REVENUE_COLUMNS = (("orders", "quantity"), ("products", "price"))
 QUERY = """SELECT p.category,
        SUM(o.quantity) AS units_sold,
        ROUND(SUM(o.quantity * p.price), 2) AS revenue
@@ -28,9 +32,48 @@ SEED = [
 ]
 
 
+DEMO_TRUSTED_METRIC = {
+    "database": NAME,
+    "term": "revenue",
+    "name": "revenue",
+    "label": "Total revenue / spend (SUM(orders.quantity * products.price))",
+    "aliases": ["total revenue", "spend", "total spent", "spent the most", "spent", "most money", "highest spend"],
+    "formula": "SUM(orders.quantity * products.price)",
+    "amount_product": [list(pair) for pair in REVENUE_COLUMNS],
+    "notes": (
+        "Revenue and customer spend equal SUM(orders.quantity * products.price) at the order-row grain, "
+        "joining orders.product_id = products.id."
+    ),
+}
+
+
+def _ensure_demo_glossary() -> None:
+    path = config.WORKSPACE_DIR / "trusted_metrics.json"
+    entries: list[dict] = []
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                entries = loaded
+        except (OSError, ValueError):
+            entries = []
+    exists = any(
+        (item.get("database") or "").casefold() == NAME
+        and (item.get("term") or item.get("name") or "").casefold() == "revenue"
+        for item in entries
+    )
+    if not exists:
+        entries.append(dict(DEMO_TRUSTED_METRIC))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
 def load_sample() -> None:
     if database_exists(NAME):
+        if writes_enabled():
+            _ensure_demo_glossary()
         return
+    require_writes()
     plan = [{"kind": "create_database", "target_db": NAME}, {"kind": "sql"}]
     sandbox = make_sandbox(None)
     try:
@@ -40,19 +83,13 @@ def load_sample() -> None:
         result = run_plan(NAME, plan, [SEED], preview.risk, expected_effects=preview.effects)
         if not result.ok and not database_exists(NAME):
             raise ValueError(result.error)
+        _ensure_demo_glossary()
     finally:
         drop_sandbox(sandbox)
 
 
 def run_example():
-    sandbox = make_sandbox(database_path(NAME))
-    try:
-        preview = run_in_sandbox(sandbox, [QUERY])
-        if not preview.ok:
-            raise ValueError(preview.error)
-        result = run_plan(NAME, [{"kind": "sql"}], [[QUERY]], "read")
-        if not result.ok:
-            raise ValueError(result.error)
-        return result
-    finally:
-        drop_sandbox(sandbox)
+    result = run_readonly_query(database_path(NAME), [QUERY])
+    if not result.ok:
+        raise ValueError(result.error)
+    return result

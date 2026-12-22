@@ -5,7 +5,7 @@ import sqlglot
 from sqlglot import exp
 
 import config
-from safety.sql_guard import READS, max_risk, split_statements
+from safety.sql_guard import READS, max_risk, reserved_alias_error, split_statements
 
 
 DUCKDB_BLOCKED_FUNCTIONS = {
@@ -50,6 +50,8 @@ def validate_federated_sql(
                 return FederatedGuardResult(False, "Cross-database federated mode only permits read-only SELECT queries.")
             if expr.find(exp.Into):
                 return FederatedGuardResult(False, "SELECT INTO is not permitted in federated mode.")
+            if error := reserved_alias_error(expr, "duckdb"):
+                return FederatedGuardResult(False, error)
             for func in expr.find_all((exp.Anonymous, exp.Func)):
                 fname = (getattr(func, "name", None) or func.sql_name() or "").lower()
                 if fname in DUCKDB_BLOCKED_FUNCTIONS or fname.startswith(("pragma_", "duckdb_")):
@@ -122,6 +124,7 @@ def evaluate_guardians(state: dict) -> dict:
         "isolation_guardian": {
             "status": "verified",
             "detail": "Federated read-only DuckDB isolation" if federated_dbs else (
+                "Indexed read-only delete preview" if state.get("deferred_delete_preview") else
                 "Zero-copy read-only mode" if state.get("read_only_direct") else "Isolated sandbox + backup lock"
             ),
         },

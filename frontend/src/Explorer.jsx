@@ -1,21 +1,64 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
-  ArrowRight, Check, ChevronDown, ChevronRight, CodeXml, Copy,
-  Database, FolderOpen, KeyRound, Link2, Play, Search, ShieldCheck, Sparkles,
+  ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy,
+  Database, Film, FolderOpen, KeyRound, Layers, Link2, Play, Search, ShieldCheck, Sparkles,
   Table2, UploadCloud,
 } from 'lucide-react';
 import { api } from './api.js';
+import { formatRowsShort, getDbCardMeta, isCinemaPair, schemaCardImageUrl } from './databaseMeta.js';
+
+const SQL_KEYWORDS = new Set([
+  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS', 'ON', 'USING',
+  'AS', 'WITH', 'AND', 'OR', 'NOT', 'IN', 'IS', 'NULL', 'EXISTS', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
+  'GROUP', 'BY', 'HAVING', 'ORDER', 'ASC', 'DESC', 'LIMIT', 'OFFSET', 'DISTINCT', 'UNION', 'ALL', 'EXCEPT',
+  'INTERSECT', 'OVER', 'PARTITION', 'BETWEEN', 'LIKE', 'ILIKE', 'CAST', 'TRUE', 'FALSE', 'INSERT', 'INTO',
+  'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'ALTER', 'DROP', 'NULLS', 'FIRST', 'LAST', 'FILTER',
+]);
+const SQL_TOKEN_RE = /(--[^\n]*|'(?:''|[^'])*'|"[^"]*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+
+function HighlightedSql({ text }) {
+  const parts = [];
+  let last = 0;
+  SQL_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = SQL_TOKEN_RE.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const tok = m[0];
+    let cls = null;
+    if (tok.startsWith('--')) cls = 'sql-tok-cmt';
+    else if (tok.startsWith("'")) cls = 'sql-tok-str';
+    else if (tok.startsWith('"')) cls = 'sql-tok-id';
+    else if (/^\d/.test(tok)) cls = 'sql-tok-num';
+    else if (SQL_KEYWORDS.has(tok.toUpperCase())) cls = 'sql-tok-kw';
+    else if (text[m.index + tok.length] === '(' || /^\s*\(/.test(text.slice(m.index + tok.length, m.index + tok.length + 3))) cls = 'sql-tok-fn';
+    parts.push(cls ? <span key={m.index} className={cls}>{tok}</span> : tok);
+    last = m.index + tok.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function formatCompactRows(n) {
+  if (n == null || !Number.isFinite(n)) return '';
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(n >= 10_000_000_000 ? 1 : 2).replace(/\.0+$/, '')}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 1 : 2).replace(/\.0+$/, '')}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`;
+  return n.toLocaleString();
+}
 
 export function SqlBlock({ statements }) {
+  const [copied, setCopied] = useState(false);
   const [label, setLabel] = useState('Copy');
   const text = statements.map(value => `${value.trim().replace(/;+$/, '')};`).join('\n\n');
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
+      setCopied(true);
       setLabel('Copied');
-      window.setTimeout(() => setLabel('Copy'), 1800);
+      window.setTimeout(() => { setCopied(false); setLabel('Copy'); }, 1800);
     } catch {
+      setCopied(false);
       setLabel('Select SQL to copy');
     }
   }
@@ -24,35 +67,72 @@ export function SqlBlock({ statements }) {
     <div className="sql-block">
       <div className="sql-toolbar">
         <span><CodeXml size={14} /> SQL</span>
-        <button type="button" onClick={copy}><Copy size={13} /> {label}</button>
+        <button type="button" className={copied ? 'is-copied' : undefined} onClick={copy}>
+          {copied ? <Check size={13} /> : <Copy size={13} />} {label}
+        </button>
       </div>
-      <pre tabIndex={0}><code>{text}</code></pre>
+      <pre tabIndex={0}><code><HighlightedSql text={text} /></code></pre>
     </div>
   );
 }
 
-export function DataGrid({ data, label, filterText = '', animateCells = false }) {
-  const filteredRows = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    if (!q) return data.rows;
-    return data.rows.filter(row =>
-      row.some(cell => cell != null && String(cell).toLowerCase().includes(q))
-    );
-  }, [data.rows, filterText]);
+const mobileGrid = globalThis.matchMedia?.('(max-width: 640px)');
 
-  const animKey = `${data.columns.join('|')}-${filteredRows.length}-${filteredRows[0]?.[0] ?? ''}`;
+function subscribeToGridLayout(listener) {
+  mobileGrid?.addEventListener('change', listener);
+  return () => mobileGrid?.removeEventListener('change', listener);
+}
+
+const usesMobileGrid = () => Boolean(mobileGrid?.matches);
+
+export const DataGrid = memo(function DataGrid({ data, label, filterText = '', animateCells = false }) {
+  const mobile = useSyncExternalStore(subscribeToGridLayout, usesMobileGrid);
+  const query = useDeferredValue(filterText).trim().toLowerCase();
+  const filteredRows = useMemo(() => {
+    if (!query) return data.rows;
+    return data.rows.filter(row =>
+      row.some(cell => cell != null && String(cell).toLowerCase().includes(query))
+    );
+  }, [data.rows, query]);
+
+  const [paging, setPaging] = useState(null);
+  const pageSize = Math.min(mobile ? 20 : 40, Math.max(6, Math.floor(1200 / (data.columns.length || 1))));
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const page = paging?.rows === data.rows && paging.query === query
+    ? Math.min(paging.page, pageCount - 1)
+    : 0;
+  const start = page * pageSize;
+  const pageRows = filteredRows.slice(start, start + pageSize);
+  const animate = animateCells && page === 0 && !query;
+  const total = filteredRows.length.toLocaleString();
 
   return (
     <>
-      <p className="grid-caption">
-        {filteredRows.length.toLocaleString()} {filteredRows.length === 1 ? 'row' : 'rows'} shown
-        {filterText.trim() ? ` (filtered from ${data.rows.length.toLocaleString()})` : ''}
-        {data.truncated ? ' · Preview limit reached' : ''}
-      </p>
+      <div className="grid-controls">
+        <p className="grid-caption" aria-live={pageCount > 1 ? 'polite' : undefined}>
+          {pageCount > 1
+            ? `${(start + 1).toLocaleString()}–${(start + pageRows.length).toLocaleString()} of ${total} rows`
+            : `${total} ${filteredRows.length === 1 ? 'row' : 'rows'} shown`}
+          {query ? ` (filtered from ${data.rows.length.toLocaleString()})` : ''}
+          {data.truncated ? ' · Preview limit reached' : ''}
+        </p>
+        {pageCount > 1 && (
+          <div className="grid-pagination" role="group" aria-label={`Pages for ${label}`}>
+            <button type="button" className="micro-btn" aria-label="Previous rows" disabled={page === 0}
+              onClick={() => setPaging({ rows: data.rows, query, page: page - 1 })}>
+              <ChevronLeft size={14} />
+            </button>
+            <button type="button" className="micro-btn" aria-label="Next rows" disabled={page === pageCount - 1}
+              onClick={() => setPaging({ rows: data.rows, query, page: page + 1 })}>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
+      </div>
 
-      {/* Desktop Animated Table */}
-      <div className="data-grid desktop-grid" tabIndex={0} role="region" aria-label={label}>
-        <table key={animateCells ? animKey : undefined} className={animateCells ? 'is-animated-table' : undefined}>
+      {!mobile ? (
+      <div className="data-grid" tabIndex={0} role="region" aria-label={label}>
+        <table className={animate ? 'is-animated-table' : undefined}>
           <thead>
             <tr>
               {data.columns.map((column, index) => (
@@ -61,12 +141,12 @@ export function DataGrid({ data, label, filterText = '', animateCells = false })
             </tr>
           </thead>
           <tbody>
-            {filteredRows.map((row, rIdx) => (
-              <tr key={rIdx} style={animateCells ? { '--row-delay': `${Math.min(rIdx, 20) * 28}ms` } : undefined}>
+            {pageRows.map((row, rIdx) => (
+              <tr key={start + rIdx} style={animate ? { '--row-delay': `${Math.min(rIdx, 20) * 28}ms` } : undefined}>
                 {row.map((value, cIdx) => (
                   <td
                     key={cIdx}
-                    style={animateCells ? { '--cell-delay': `${Math.min(rIdx, 18) * 24 + Math.min(cIdx, 8) * 18}ms` } : undefined}
+                    style={animate ? { '--cell-delay': `${Math.min(rIdx, 18) * 24 + Math.min(cIdx, 8) * 18}ms` } : undefined}
                   >
                     {value == null ? <span className="null-value">NULL</span> : String(value)}
                   </td>
@@ -76,11 +156,10 @@ export function DataGrid({ data, label, filterText = '', animateCells = false })
           </tbody>
         </table>
       </div>
-
-      {/* Mobile Stacked Card Grid (adapted from Stock Researcher responsive table pattern) */}
-      <div className="mobile-stacked-rows" aria-label={`${label} mobile cards`}>
-        {filteredRows.slice(0, 60).map((row, rIdx) => (
-          <article key={rIdx} className="mobile-row-card" style={animateCells ? { '--row-delay': `${Math.min(rIdx, 12) * 30}ms` } : undefined}>
+      ) : (
+      <div className="mobile-stacked-rows" role="region" aria-label={label}>
+        {pageRows.map((row, rIdx) => (
+          <article key={start + rIdx} className="mobile-row-card" style={animate ? { '--row-delay': `${Math.min(rIdx, 12) * 30}ms` } : undefined}>
             <div className="mobile-row-head">
               <strong>{data.columns[0]}</strong>
               <span>{row[0] == null ? <em className="null-value">NULL</em> : String(row[0])}</span>
@@ -89,7 +168,7 @@ export function DataGrid({ data, label, filterText = '', animateCells = false })
               {data.columns.slice(1).map((col, idx) => {
                 const val = row[idx + 1];
                 return (
-                  <div key={col} className="mobile-row-cell">
+                  <div key={idx} className="mobile-row-cell">
                     <small>{col}</small>
                     <span>{val == null ? <em className="null-value">NULL</em> : String(val)}</span>
                   </div>
@@ -99,11 +178,12 @@ export function DataGrid({ data, label, filterText = '', animateCells = false })
           </article>
         ))}
       </div>
+      )}
 
       {!filteredRows.length && <p className="muted empty-grid">There are no rows to display.</p>}
     </>
   );
-}
+});
 
 function GuardianStrip({ report, autoDiscovered, federatedDbs }) {
   if (!report && !autoDiscovered && !federatedDbs?.length) return null;
@@ -149,7 +229,7 @@ function EmptyState({ icon: Icon, title, children, actions }) {
   );
 }
 
-function TableCard({ dbName, relation, checked, change, onToggle, onInspectRows, onProfileArgus, index }) {
+function TableCard({ dbName, relation, checked, change, onToggle, onInspectRows, index }) {
   const [expanded, setExpanded] = useState(false);
   const columns = relation.columns ?? [];
   const visibleColumns = expanded ? columns : columns.slice(0, 6);
@@ -171,7 +251,7 @@ function TableCard({ dbName, relation, checked, change, onToggle, onInspectRows,
   return (
     <article
       className={`table-card${checked ? ' is-selected' : ''}`}
-      style={{ '--stagger': `${Math.min(index, 12) * 35}ms` }}
+      style={{ '--stagger': `${Math.min(index, 8) * 18}ms` }}
       onPointerMove={handlePointerMove}
     >
       <div className="table-card-head">
@@ -190,24 +270,28 @@ function TableCard({ dbName, relation, checked, change, onToggle, onInspectRows,
               <Table2 size={15} />
               <strong>{relation.name}</strong>
             </span>
-            <span className="table-card-sub">
+            <span
+              className="table-card-sub"
+              title={relation.row_count != null ? `${relation.row_count_estimated ? 'Estimated ' : ''}${relation.row_count.toLocaleString()} rows · ${columns.length} columns` : `${columns.length} columns`}
+            >
               <span>{relation.kind}</span>
-              <span>·</span>
-              <span>{columns.length} cols</span>
+              <span aria-hidden="true">·</span>
+              <span>{columns.length} {columns.length === 1 ? 'col' : 'cols'}</span>
               {relation.row_count != null && (
                 <>
-                  <span>·</span>
-                  <span>{relation.row_count.toLocaleString()} {relation.row_count === 1 ? 'row' : 'rows'}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{relation.row_count_estimated ? '≈' : ''}{formatCompactRows(relation.row_count)} {relation.row_count === 1 ? 'row' : 'rows'}</span>
                 </>
               )}
             </span>
           </span>
         </button>
 
-        <div className="table-card-badges">
-          {change && <span className="change-tag">{change}</span>}
-          {checked && <span className="selected-pill">In context</span>}
-        </div>
+        {change && (
+          <div className="table-card-badges">
+            <span className="change-tag">{change}</span>
+          </div>
+        )}
       </div>
 
       <ul className="table-columns" aria-label={`Columns in ${relation.name}`}>
@@ -241,9 +325,10 @@ function TableCard({ dbName, relation, checked, change, onToggle, onInspectRows,
         <button
           type="button"
           className={`select-ctx-btn${checked ? ' is-selected' : ''}`}
+          aria-pressed={checked}
           onClick={() => onToggle(dbName, relation.name)}
         >
-          {checked ? <><Check size={13} /> Selected</> : 'Select'}
+          {checked ? 'In scope' : 'Add to scope'}
         </button>
         <div className="card-right-actions">
           <button
@@ -274,13 +359,12 @@ export function Explorer({
   onToggleDbCheck,
   onToggleTableCheck,
   onSelectActiveDb,
-  onAnalyzeWithArgus,
-  onAskArgusFocus,
-  argusLoading,
   loadSample,
   runReport,
   onUpload,
   locked,
+  theme = 'night',
+  onOpenSchemaCards,
 }) {
   const [previewDb, setPreviewDb] = useState('');
   const [previewTable, setPreviewTable] = useState('');
@@ -295,8 +379,9 @@ export function Explorer({
   const sqlite = session?.backend !== 'postgres';
   const lastRun = session?.last_run;
 
+  const deferredSearch = useDeferredValue(searchQuery);
   const visibleDatabases = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const base = showAllDbs
       ? catalogDatabases
       : catalogDatabases.filter(db => db.name === activeDb || db.name in selectedContext);
@@ -314,7 +399,7 @@ export function Explorer({
         return { ...db, relations: filteredRelations };
       })
       .filter(db => db.relations.length > 0 || db.name.toLowerCase().includes(q));
-  }, [catalogDatabases, showAllDbs, activeDb, selectedContext, searchQuery]);
+  }, [catalogDatabases, showAllDbs, activeDb, selectedContext, deferredSearch]);
 
   const targetPreviewDb = previewDb && catalogDatabases.some(d => d.name === previewDb)
     ? previewDb
@@ -332,7 +417,7 @@ export function Explorer({
     setPreview(null);
     setPreviewError('');
     const query = new URLSearchParams({ database: targetPreviewDb, table: targetPreviewTable });
-    api(`/explorer/rows?${query}`, { id: sessionId, signal: controller.signal })
+    api(`/explorer/rows?${query}`, { id: sessionId, signal: controller.signal, timeoutMs: 15000 })
       .then(value => {
         if (!controller.signal.aborted) {
           setPreview({ database: targetPreviewDb, table: targetPreviewTable, value });
@@ -378,6 +463,8 @@ export function Explorer({
 
   const totalTables = catalogDatabases.reduce((sum, db) => sum + db.relations.length, 0);
   const totalRows = catalogDatabases.reduce((sum, db) => sum + (db.total_rows ?? 0), 0);
+  const estimatedRows = catalogDatabases.some(db => db.row_counts_estimated);
+  const partialRows = catalogDatabases.some(db => db.error || db.row_counts_complete === false);
   const selectedTablesCount = Object.values(selectedContext).reduce((sum, list) => sum + list.length, 0);
 
   return (
@@ -405,8 +492,8 @@ export function Explorer({
                 <span>{totalTables === 1 ? 'Table' : 'Tables'}</span>
               </div>
               <div className="stat-pill">
-                <strong>{totalRows.toLocaleString()}</strong>
-                <span>Total rows</span>
+                <strong>{estimatedRows && '≈'}{totalRows.toLocaleString()}</strong>
+                <span>{partialRows ? 'Known table rows' : 'Table rows'}</span>
               </div>
               <div className={`stat-pill${selectedTablesCount > 0 ? ' is-accent' : ' is-auto'}`}>
                 {selectedTablesCount > 0 ? <Check size={14} /> : <Sparkles size={14} />}
@@ -416,6 +503,15 @@ export function Explorer({
             </div>
 
             <div className="stage-actions">
+              {catalogDatabases.length > 0 && (
+                <button
+                  type="button"
+                  className="button outline"
+                  onClick={() => onOpenSchemaCards?.(activeDb)}
+                >
+                  <Layers size={14} /> Schema Cards
+                </button>
+              )}
               {sqlite && catalogDatabases.some(d => d.name === 'retail_demo') && (
                 <button
                   type="button"
@@ -440,6 +536,65 @@ export function Explorer({
               </button>
             </div>
           </div>
+
+          {catalogDatabases.some(d => isCinemaPair(d.name)) && !searchQuery.trim() && (
+            <section className="cinema-spotlight" aria-label="Featured Cinema Databases">
+              <div className="cinema-spotlight-head">
+                <span className="cinema-spotlight-badge"><Film size={12} /> Featured Pair · IMDb &amp; MovieLens</span>
+                <button type="button" className="micro-link" onClick={() => onOpenSchemaCards?.('imdb')}>
+                  Open all Schema Cards <ArrowRight size={12} />
+                </button>
+              </div>
+              <div className="cinema-spotlight-grid">
+                {catalogDatabases.filter(d => isCinemaPair(d.name)).map(db => {
+                  const meta = getDbCardMeta(db);
+                  const img = schemaCardImageUrl(db.name, theme);
+                  const isAct = db.name === activeDb;
+                  return (
+                    <article key={db.name} className={`cinema-card${isAct ? ' is-active' : ''}`}>
+                      {img && (
+                        <button
+                          type="button"
+                          className="cinema-card-thumb"
+                          onClick={() => onOpenSchemaCards?.(db.name)}
+                          aria-label={`View ${meta.displayName} schema card`}
+                        >
+                          <img src={img} alt={`${meta.displayName} ER schema diagram`} />
+                        </button>
+                      )}
+                      <div className="cinema-card-body">
+                        <div className="cinema-card-title">
+                          <strong>{meta.displayName}</strong>
+                          <code>{db.name}</code>
+                          {isAct && <span className="active-db-badge">Active</span>}
+                        </div>
+                        <p>{formatRowsShort(db.total_rows)} rows · {db.relations.length} tables · {meta.keyPolicy}</p>
+                        <div className="cinema-card-actions">
+                          <button
+                            type="button"
+                            className="micro-btn"
+                            onClick={() => onOpenSchemaCards?.(db.name)}
+                          >
+                            <Layers size={12} /> Schema Card
+                          </button>
+                          {!isAct && (
+                            <button
+                              type="button"
+                              className="micro-btn"
+                              disabled={locked}
+                              onClick={() => onSelectActiveDb(db.name)}
+                            >
+                              Use DB
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {crossDbLinks?.length > 0 && (
             <div className="cross-links-bar" aria-label="Detected cross-database join keys">
@@ -560,7 +715,6 @@ export function Explorer({
                               change={runForDb?.changed_tables?.[rel.name.toLowerCase()]}
                               onToggle={onToggleTableCheck}
                               onInspectRows={inspectRows}
-                              onProfileArgus={(d, t) => onAnalyzeWithArgus({ database: d, table: t })}
                               index={idx}
                             />
                           ))}
@@ -678,56 +832,118 @@ export function Explorer({
             >
               Ask a question in the bottom chat dock or run the sample report to inspect animated result tables, 4-Guardian checks, and SQL.
             </EmptyState>
-          ) : (
-            <div className="results-card-full">
-              <div className="results-card-head">
-                <div>
-                  <span className="eyebrow"><Database size={12} /> {lastRun.database || activeDb}</span>
-                  <h2>{lastRun.request}</h2>
-                </div>
-                <div className="results-badges">
-                  <span className={`status-tag ${lastRun.status === 'done' ? 'is-ok' : 'is-warn'}`}>
-                    {lastRun.status === 'done' ? 'Verified & Executed' : 'Draft'}
-                  </span>
-                  {Object.entries(lastRun.changed_tables ?? {}).map(([tbl, op]) => (
-                    <span key={tbl} className="change-tag">{tbl}: {op}</span>
-                  ))}
-                  {lastRun.result?.columns?.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        className="button primary"
-                        onClick={onAskArgusFocus}
-                      >
-                        <Sparkles size={14} /> Ask Argus AI
-                      </button>
-                      <button type="button" className="button outline" onClick={() => copyCsv(lastRun.result)}>
+          ) : (() => {
+            const execStatus = lastRun.execution_status || lastRun.status;
+            const statusLabel = execStatus === 'zero_row_success'
+              ? '0 Rows Matched'
+              : execStatus === 'truncated_preview'
+                ? 'Truncated Preview'
+                : execStatus === 'cannot_answer'
+                  ? 'Cannot Answer'
+                  : execStatus === 'execution_failed' || execStatus === 'failed'
+                    ? 'Execution Failed'
+                    : execStatus === 'cancelled'
+                      ? 'Cancelled'
+                      : lastRun.status === 'done'
+                        ? 'Verified & Executed'
+                        : 'Draft';
+            const statusClass = (lastRun.status === 'done' && execStatus !== 'truncated_preview') ? 'is-ok' : 'is-warn';
+            const resultSets = lastRun.result_sets?.length > 0
+              ? lastRun.result_sets.filter(rs => rs.columns?.length > 0)
+              : (lastRun.result?.columns?.length > 0 ? [{ name: 'Latest query result', ...lastRun.result }] : []);
+            const timingEntries = Object.entries(lastRun.timings || {}).filter(([, v]) => typeof v === 'number');
+            const counterEntries = Object.entries(lastRun.counters || {}).filter(([, v]) => v != null);
+
+            return (
+              <div className="results-card-full">
+                <div className="results-card-head">
+                  <div>
+                    <span className="eyebrow"><Database size={12} /> {lastRun.resolved_source || lastRun.database || activeDb}</span>
+                    <h2>{lastRun.original_request || lastRun.request}</h2>
+                  </div>
+                  <div className="results-badges">
+                    <span className={`status-tag ${statusClass}`}>
+                      {statusLabel}
+                    </span>
+                    {Object.entries(lastRun.changed_tables ?? {}).map(([tbl, op]) => (
+                      <span key={tbl} className="change-tag">{tbl}: {op}</span>
+                    ))}
+                    {lastRun.result?.columns?.length > 0 && resultSets.length <= 1 && (
+                      <button type="button" className="button outline" onClick={() => copyCsv(resultSets[0] || lastRun.result)}>
                         <Copy size={14} /> Copy CSV
                       </button>
-                    </>
-                  )}
+                    )}
+                  </div>
                 </div>
+
+                <GuardianStrip
+                  report={lastRun.guardian_report}
+                  autoDiscovered={lastRun.auto_discovered}
+                  federatedDbs={lastRun.federated_dbs}
+                />
+
+                {resultSets.map((rs, idx) => (
+                  <div key={`${rs.name || 'result'}-${idx}`} className="results-grid-wrap result-set-section">
+                    {(resultSets.length > 1 || rs.execution_status === 'zero_row_success') && (
+                      <div className="result-set-head">
+                        <strong>{rs.name || `Result ${idx + 1}`}</strong>
+                        <div className="result-set-meta">
+                          {rs.execution_status === 'zero_row_success' && (
+                            <span className="exec-status-pill is-zero">0 rows matched</span>
+                          )}
+                          {rs.truncated && (
+                            <span className="exec-status-pill is-truncated">Truncated</span>
+                          )}
+                          {resultSets.length > 1 && (
+                            <button type="button" className="micro-btn" onClick={() => copyCsv(rs)}>
+                              <Copy size={12} /> Copy CSV
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <DataGrid data={rs} label={rs.name || `Query result ${idx + 1}`} animateCells />
+                  </div>
+                ))}
+
+                {lastRun.sql?.length > 0 && (
+                  <div className="results-sql-wrap">
+                    <SqlBlock statements={lastRun.sql} />
+                  </div>
+                )}
+
+                {(timingEntries.length > 0 || counterEntries.length > 0 || lastRun.stop_reason) && (
+                  <details className="results-telemetry">
+                    <summary>
+                      Execution telemetry
+                      {lastRun.timings?.total_active_ms != null ? ` · ${(lastRun.timings.total_active_ms / 1000).toFixed(2)}s` : ''}
+                      {lastRun.stop_reason ? ` · ${lastRun.stop_reason}` : ''}
+                    </summary>
+                    <div className="telemetry-grid">
+                      {lastRun.stop_reason && (
+                        <div className="telemetry-block">
+                          <small>Stop reason</small>
+                          <span>{lastRun.stop_reason}</span>
+                        </div>
+                      )}
+                      {counterEntries.length > 0 && (
+                        <div className="telemetry-block">
+                          <small>Counters</small>
+                          <span>{counterEntries.map(([k, v]) => `${k}: ${v}`).join(' · ')}</span>
+                        </div>
+                      )}
+                      {timingEntries.length > 0 && (
+                        <div className="telemetry-block">
+                          <small>Stage timings (ms)</small>
+                          <span>{timingEntries.map(([k, v]) => `${k}: ${Math.round(v)}ms`).join(' · ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                )}
               </div>
-
-              <GuardianStrip
-                report={lastRun.guardian_report}
-                autoDiscovered={lastRun.auto_discovered}
-                federatedDbs={lastRun.federated_dbs}
-              />
-
-              {lastRun.result?.columns?.length > 0 && (
-                <div className="results-grid-wrap">
-                  <DataGrid data={lastRun.result} label="Latest query result" animateCells />
-                </div>
-              )}
-
-              {lastRun.sql?.length > 0 && (
-                <div className="results-sql-wrap">
-                  <SqlBlock statements={lastRun.sql} />
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
     </section>

@@ -1,0 +1,50 @@
+{
+  "imdb": {
+    "title": "IMDb Relational Database",
+    "badge": "FLAGSHIP PAIR \u00b7 DECLARED PK/FK",
+    "engine": "SQLite + DuckDB OLAP",
+    "size_hint": "391 MB",
+    "pair_note": "Pairs with movielens_32m via movies / links.imdbId concepts",
+    "prompts": [
+      "Which director directed the most movies and what are their top 5 by rankscore?",
+      "Top 10 actors with the most distinct roles after year 2000",
+      "Genre share breakdown across movies with rankscore >= 8.0"
+    ],
+    "total_rows": 5647694,
+    "tables": 7,
+    "columns": 21,
+    "declared_fks": 6
+  },
+  "movielens_32m": {
+    "title": "MovieLens 32M Star Hub",
+    "badge": "FLAGSHIP PAIR \u00b7 LOGICAL HUB (movieId)",
+    "engine": "DuckDB OLAP Mirror",
+    "size_hint": "2.72 GB",
+    "pair_note": "No declared FKs \u2014 Quarry infers safe joins on shared movieId hub & links.imdbId",
+    "prompts": [
+      "Top 10 most-rated movies with average rating >= 4.2",
+      "Monthly rating volume trend across the entire dataset",
+      "Which genres have the highest average rating variance?"
+    ],
+    "total_rows": 34322536,
+    "tables": 5,
+    "columns": 18,
+    "declared_fks": 0
+  },
+  "tpch_sf1": {
+    "title": "TPC-H SF1 Enterprise Benchmark",
+    "badge": "ENTERPRISE BENCHMARK \u00b7 DECLARED PK/FK",
+    "engine": "DuckDB OLAP Mirror",
+    "size_hint": "1.99 GB",
+    "pair_note": "Full TPC-H decision-support schema ideal for multi-hop analytical SQL",
+    "prompts": [
+      "Total revenue by region and customer market segment",
+      "Top 5 suppliers by shipped quantity and average discount",
+      "Year-over-year order volume and average order value"
+    ],
+    "total_rows": 8661245,
+    "tables": 8,
+    "columns": 61,
+    "declared_fks": 9
+  }
+}

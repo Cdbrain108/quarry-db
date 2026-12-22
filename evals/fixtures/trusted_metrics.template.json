@@ -1,0 +1,32 @@
+[
+  {
+    "term": "revenue",
+    "database": "retail_demo",
+    "aliases": ["total revenue", "spend", "total spent", "spent"],
+    "formula": "SUM(orders.quantity * products.price)",
+    "amount_product": [
+      ["orders", "quantity"],
+      ["products", "price"]
+    ],
+    "notes": "Computed from order quantity multiplied by product unit price."
+  },
+  {
+    "term": "release year",
+    "database": "movielens_32m",
+    "aliases": ["released in", "year released", "movies released"],
+    "formula": "movies.title LIKE '%(YYYY)'",
+    "notes": "Encoded as trailing '(YYYY)' in movies.title."
+  },
+  {
+    "database": "movielens_32m",
+    "term": "genre",
+    "membership": {"member": "movie_genres.genre", "packed": "movies.genres"},
+    "notes": "movie_genres stores individual genres from the pipe-delimited movies.genres column."
+  },
+  {
+    "database": "tpch_sf1",
+    "term": "total order value",
+    "formula": "SUM(orders.o_totalprice)",
+    "notes": "Order value uses the recorded order total at one row per order."
+  }
+]

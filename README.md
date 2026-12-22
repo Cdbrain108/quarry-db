@@ -2,7 +2,7 @@
 
 > **Live Demo:** [https://quarry-db.web.app](https://quarry-db.web.app) · **Architecture Deep-Dive:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-Quarry DB is a natural-language SQL workspace and multi-layer agentic data assistant for large local SQLite databases (including multi-million-row datasets like **TPC-H SF1** and **MovieLens 32M**), cross-database federated queries, and Supabase PostgreSQL. You ask questions or request changes in plain English, and a 12-node **LangGraph** state machine plans the steps, validates every query through **4 Guardians** and **SQLGlot**, accelerates analytical reads via an automatic **DuckDB `.olap_cache`**, isolates writes in a disposable sandbox, and pauses for **Human-in-the-Loop (HITL)** approval before applying destructive changes.
+Quarry DB is a natural-language SQL workspace and multi-layer agentic data assistant for large local SQLite databases (including multi-million-row datasets like **TPC-H SF1** and **MovieLens 32M**), cross-database federated queries, and Supabase PostgreSQL. You ask questions or request changes in plain English, and a **17-node LangGraph** state machine fast-paths common metadata/lookup requests, runs dual semantic interpretation + contract reconciliation for complex analytical questions, validates every query through **4 Guardians**, join-fanout checks, and **SQLGlot**, accelerates analytical reads via an automatic **DuckDB `.olap_cache`**, isolates writes in a disposable sandbox, and pauses for **Human-in-the-Loop (HITL)** approval before applying SQLite mutations or destructive/bulk changes.
 
 - **Architecture & Workflow Guide:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Local Setup:** [docs/SETUP.md](docs/SETUP.md)
@@ -33,7 +33,13 @@ flowchart TD
 
     inspect_env -->|list / list_tables / explain_schema / conversation_qa / failed| respond
     inspect_env -->|needs clarification| clarify[clarify]
+    inspect_env -->|interpret| dual_interpret[dual_interpret]
     inspect_env -->|env ok| planner[planner]
+
+    dual_interpret --> reconcile_node[reconcile_node]
+    reconcile_node -->|needs input| clarify
+    reconcile_node -->|spec ready| prepare_sandbox
+    reconcile_node -->|needs planning| planner
 
     clarify -->|cancelled| respond
     clarify -->|needs env check| inspect_env
@@ -53,14 +59,20 @@ flowchart TD
     static_check -->|retry on error| generate_sql
     static_check -->|failed| respond
     static_check -->|valid AST| sandbox_run
+    static_check -->|requirements check| review_read[review_read]
+    review_read -->|verified| sandbox_run
+    review_read -->|retry| generate_sql
 
     sandbox_run -->|retry on runtime error| generate_sql
+    sandbox_run -->|result check| review_result[review_result]
+    review_result -->|retry| generate_sql
+    review_result -->|all steps verified| risk_gate
     sandbox_run -->|next step| sandbox_run
     sandbox_run -->|failed| respond
     sandbox_run -->|all steps verified| risk_gate[risk_gate]
 
-    risk_gate -->|destructive or revised| confirm[confirm - HITL Interrupt]
-    risk_gate -->|read or safe write| execute_real[execute_real]
+    risk_gate -->|sqlite non-read / destructive or revised| confirm[confirm - HITL Interrupt]
+    risk_gate -->|postgres read or safe write| execute_real[execute_real]
 
     confirm -->|approved| execute_real
     confirm -->|rejected with feedback| planner
@@ -103,8 +115,8 @@ Quarry DB classifies every statement and database action into one of three risk 
 | Risk Level | Operations | Execution Behavior |
 | --- | --- | --- |
 | `read` | `SELECT`, set operations, `VALUES`, `select_database` | Runs automatically after static + preview checks |
-| `write` | `INSERT`, scoped `UPDATE` (with `WHERE`), `create_database` | Runs automatically after sandbox/transactional preview |
-| `destructive` | `DELETE`, `DROP`, `ALTER`, unscoped `UPDATE`, `UPDATE` with CTE/`REPLACE`, `INSERT OR REPLACE`, `drop_database` | **Pauses at `confirm` via LangGraph `interrupt()`** |
+| `write` | `INSERT`, scoped `UPDATE` (with `WHERE`), `create_database` | Pauses at `confirm` on SQLite; runs on PostgreSQL unless `revision_requires_approval` or escalated `> 100` rows |
+| `destructive` | `DELETE`, `DROP`, `ALTER`, unscoped `UPDATE`, `UPDATE` with CTE/`REPLACE`, `INSERT OR REPLACE`, `drop_database` | **Always pauses at `confirm` via LangGraph `interrupt()`** |
 
 When a run hits `confirm`, the UI halts execution and surfaces:
 - The target database and backend (`sqlite` or `postgres`)
@@ -123,13 +135,17 @@ For local SQLite databases, Quarry DB also keeps up to 20 pre-write backups in `
 
 ## LLM Providers & Fallback Routing
 
-`agent/llm.py` supports OpenAI-compatible structured output (`json_mode` by default, or `json_schema` / `function_calling`) across:
+`agent/llm.py` and `agent/key_pool.py` provide multi-key pool rotation, stage-budgeted timeouts (`plan_stage_attempts`), and closed/open/half-open circuit routing across:
 
-- `agentrouter` (default, `deepseek-v4.1-flash`)
-- `gemini` (`gemini-3.1-flash-lite`)
-- `groq` (`openai/gpt-oss-20b`)
+- `inception` (`mercury-3`)
+- `groq` (`qwen/qwen3.8-27b`; reasoning `openai/gpt-oss-120b`)
+- `gemini` (`gemini-3.5-flash-lite`; reasoning `gemini-3-flash-preview`)
+- `nvidia` (`minimaxai/minimax-m3.1-flash`)
+- `cloudflare` (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`)
 - `mistral` (`mistral-small-latest`, plus optional `MISTRAL_ALTERNATE_API_KEY`)
-- `openai` (`gpt-4o-mini`)
+- `openrouter` (`nvidia/nemotron-3.5-lightning:free`)
+- `agentrouter` (default when unset, `deepseek-v4.1-flash`)
+- `openai` (`gpt-4o-mini`; reasoning `gpt-5-mini`)
 - `openai-compatible` (custom `LLM_BASE_URL` and `LLM_MODEL`)
 
 Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall back in order if the primary provider fails or hits rate limits. **Last run activity** in the UI shows which provider route succeeded.
@@ -140,7 +156,7 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 
 ```text
 .
-├── ARCHITECTURE.md         # Detailed 12-node LangGraph, 4-Guardian & OLAP cache guide
+├── ARCHITECTURE.md         # Detailed 17-node LangGraph, 4-Guardian & OLAP cache guide
 ├── firebase.json           # Firebase Hosting config (quarry-db.web.app)
 ├── frontend/               # React + Vite landing page and workspace
 ├── web/                    # FastAPI routes and chat sessions
@@ -152,13 +168,17 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 ├── agent/
 │   ├── argus_analyst.py    # Argus EDA result & follow-up analyst
 │   ├── cli.py              # Interactive terminal CLI
+│   ├── failures.py         # Typed FailureCode / FailureOutcome taxonomy & classification
 │   ├── graph.py            # LangGraph StateGraph wiring and thread helpers
+│   ├── join_support.py     # Join connectivity proof, Cartesian guard, SQLite outer-join rewrites
+│   ├── key_pool.py         # Multi-key pools, EWMA latency tracking, and stage-aware circuit breaker
 │   ├── llm.py              # Provider configuration, structured output, fallbacks
+│   ├── meta_fastpath.py    # Zero-LLM schema, relationship, sample, distinct-values, and top-N fast paths
 │   ├── prompts.py          # System prompts for intent, planning, SQL gen, response
 │   ├── routing.py          # Conditional edge routing between nodes
 │   ├── schemas.py          # Pydantic schemas for structured LLM outputs
 │   ├── state.py            # AgentState TypedDict and turn initializer
-│   └── nodes/              # 12 graph nodes (intent, inspect_env, planner, clarify, confirm, etc.)
+│   └── nodes/              # 17 graph nodes (intent, inspect_env, dual_interpret, reconcile, planner, etc.)
 ├── db/
 │   ├── demo.py             # Built-in retail_demo SQLite generator
 │   ├── discovery.py        # Autonomous cross-database join & entity discovery

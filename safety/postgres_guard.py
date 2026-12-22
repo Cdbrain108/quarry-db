@@ -3,7 +3,9 @@ import re
 import sqlglot
 from sqlglot import exp
 
-from safety.sql_guard import DDL, DDL_KINDS, READS, WRITES, GuardResult, classify_risk, max_risk, target_of
+from safety.sql_guard import (
+    DDL, DDL_KINDS, READS, WRITES, GuardResult, classify_risk, max_risk, reserved_alias_error, target_of,
+)
 
 
 SAFE_FUNCTIONS = {
@@ -11,7 +13,8 @@ SAFE_FUNCTIONS = {
     "coalesce", "concat", "concatws", "concat_ws", "count", "currentdate", "currenttimestamp",
     "datepart", "date_part", "date_trunc", "datetrunc", "denserank", "extract", "firstvalue", "floor",
     "greatest", "groupconcat", "if", "lag", "lastvalue", "lead", "least", "left", "length", "lower",
-    "max", "min", "nullif", "rank", "replace", "right", "round", "rownumber", "row_number", "sqrt",
+    "max", "min", "nullif", "percentile_cont", "percentile_disc", "percentilecont", "percentiledisc",
+    "rank", "replace", "right", "round", "rownumber", "row_number", "sqrt",
     "string_agg", "substring", "sum", "timestamptrunc", "trim", "upper",
 }
 SAFE_TYPES = {
@@ -86,12 +89,14 @@ def validate_postgres(expression: exp.Expression, known: dict[str, str], schema:
                 raise ValueError("That ALTER TABLE action is unavailable in a rollback preview.")
     for name in expression.find_all(exp.Identifier):
         postgres_identifier(name.name)
+    if error := reserved_alias_error(expression, "postgres"):
+        raise ValueError(error)
     for datatype in expression.find_all(exp.DataType):
         if datatype.this.name not in SAFE_TYPES:
             raise ValueError("Use built-in PostgreSQL data types supported by Quarry DB.")
     for function in expression.find_all(exp.Func):
-        # SQLGlot represents these infix operators as Func nodes too.
-        if isinstance(function, (exp.And, exp.Or)):
+        # SQLGlot represents these standard operators/predicates as Func nodes too.
+        if isinstance(function, (exp.And, exp.Or, exp.Exists)):
             continue
         name = function.name.lower() if isinstance(function, exp.Anonymous) else function.key
         if name not in SAFE_FUNCTIONS:

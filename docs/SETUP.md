@@ -35,14 +35,19 @@ If `.env` does not exist, copy `.env.example` to `.env`. Add `GEMINI_API_KEY` an
 
 | Provider | Settings |
 | --- | --- |
-| Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`. Default model `gemini-3.1-flash-lite` |
-| Groq | `LLM_PROVIDER=groq`, `GROQ_API_KEY`. Default model `openai/gpt-oss-20b` |
+| Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`. Default model `gemini-3.5-flash-lite` |
+| Groq | `LLM_PROVIDER=groq`, `GROQ_API_KEY`. Default model `qwen/qwen3.8-27b` |
+| Inception | `LLM_PROVIDER=inception`, `INCEPTION_API_KEY`. Default model `mercury-3` |
 | AgentRouter | `LLM_PROVIDER=agentrouter`, `AGENTROUTER_API_KEY`. Default model `deepseek-v4.1-flash` |
 | Mistral | `LLM_PROVIDER=mistral`, `MISTRAL_API_KEY`. Default model `mistral-small-latest` |
 | OpenAI | `LLM_PROVIDER=openai`, `OPENAI_API_KEY`. Default model `gpt-4o-mini` |
 | OpenAI-compatible endpoint | `LLM_PROVIDER=openai-compatible`, `LLM_MODEL`, `LLM_BASE_URL`, `OPENAI_API_KEY` (the endpoint’s token) |
 
 Leave `LLM_MODEL` blank to use the provider’s default. `LLM_FALLBACK_PROVIDERS=groq,mistral` tries those providers in order if the primary fails. Each fallback receives the same input as the primary: the request, relevant schema, generated SQL, and execution summaries. **Last run activity** shows the route that succeeded. `LLM_STRUCTURED_METHOD` defaults to `json_mode`; other supported modes are `json_schema` and `function_calling`. Set `LLM_USE_RESPONSES=true` if the endpoint requires the Responses API.
+
+Planning and multi-step SQL use a reasoning model when a configured route has credentials and a supported model. The automatic choices are Mercury 3 on Inception, GPT-OSS 120B on Groq, Gemini 4 Hydrogen on Gemini, and GPT-5 mini on OpenAI. Quarry requests low effort for ordinary plans and multi-step SQL generation. It requests medium effort for federated or contextual planning, planning after value inspection, and SQL repairs. Straightforward row counts run directly. Mercury 3 uses instant mode on the standard route.
+
+Set `LLM_REASONING_PROVIDER` and `LLM_REASONING_MODEL` to prefer a particular compatible model. The selected provider receives the request and schema used by that stage. Set `LLM_REASONING_PROVIDER=off` to disable the reasoning route. `LLM_REASONING_TIMEOUT_SEC` defaults to five seconds and is shortened when the turn is low on time. A failed reasoning call can fall back to the standard route within the call and time budgets. **Last run activity** shows the model and requested effort for reasoning attempts.
 
 ## Tests
 
@@ -52,3 +57,13 @@ Leave `LLM_MODEL` blank to use the provider’s default. `LLM_FALLBACK_PROVIDERS
 ```
 
 The tests use a scripted model and do not require an API key or a live Supabase connection.
+
+### Live query accuracy
+
+Run the configured model against six questions on synthetic shipment data. Each trial starts with a fresh temporary SQLite workspace. The evaluator compares returned rows with independently executed reference SQL, checks row order for rankings, and verifies that an ambiguous business metric prompts for its two documented definitions.
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.query_accuracy
+```
+
+Each line reports one trial. The summary counts incorrect answers marked complete under `wrong_done` and includes failures and unexpected interruptions in the accuracy denominator. The command exits with a nonzero status if any case misses its expected outcome. Use `--case heaviest` to rerun one question or `--runs 3` to measure repeatability. This command sends synthetic questions and database context to your configured providers and uses their normal API quotas.

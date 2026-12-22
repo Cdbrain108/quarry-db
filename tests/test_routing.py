@@ -32,7 +32,7 @@ SQL_STEP = {"kind": "sql"}
     (routing.after_sandbox, {"last_error": "No such column", "attempts": 1}, "generate_sql"),
     (routing.after_sandbox, {"status": "failed"}, "respond"),
     (routing.after_risk_gate, {"risk": "read"}, "execute_real"),
-    (routing.after_risk_gate, {"risk": "write"}, "execute_real"),
+    (routing.after_risk_gate, {"risk": "write"}, "confirm"),
     (routing.after_risk_gate, {"risk": "destructive"}, "confirm"),
     (routing.after_risk_gate, {"revision_requires_approval": True}, "confirm"),
     (routing.after_confirm, {"approval": "approved"}, "execute_real"),

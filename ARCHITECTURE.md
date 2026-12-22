@@ -12,57 +12,77 @@ Every user message enters a deterministic **LangGraph state machine** ([`agent/g
 flowchart TD
     START([START]) --> intent_check
     intent_check -->|not_db / greeting / identity / creator| respond
-    intent_check -->|db_task / data_question| inspect_env
-    inspect_env -->|missing DB / invalid| respond
-    inspect_env -->|need scope| clarify
-    inspect_env -->|ready| planner
+    intent_check -->|db_task / data_question / needs_schema| inspect_env
+    inspect_env -->|missing DB / list / explain_schema / conversation_qa| respond
+    inspect_env -->|ambiguous DB| clarify
+    inspect_env -->|fast path| planner
+    inspect_env -->|standard read| dual_interpret
+    dual_interpret --> reconcile_node
+    reconcile_node -->|ask_user| clarify
+    reconcile_node -->|high-confidence spec| prepare_sandbox
+    reconcile_node -->|needs planner| planner
     planner -->|ambiguous| clarify
     clarify --> planner
     planner -->|steps ready| prepare_sandbox
+    prepare_sandbox -->|fast path sql| sandbox_run
     prepare_sandbox --> generate_sql
     generate_sql -->|explain_schema| respond
     generate_sql --> static_check
-    static_check -->|syntax / guard error| generate_sql
+    static_check -->|syntax / AST / evidence repair| generate_sql
+    static_check -->|read_requirements| review_read
     static_check -->|verified| sandbox_run
+    review_read -->|verified| sandbox_run
+    review_read -->|repair| generate_sql
+    sandbox_run -->|runtime error repair| generate_sql
+    sandbox_run -->|read_preview result check| review_result
     sandbox_run -->|more steps| generate_sql
     sandbox_run -->|all steps dry-run| risk_gate
-    risk_gate -->|read or safe write| execute_real
-    risk_gate -->|destructive or bulk >100 rows| confirm
+    review_result -->|retry| generate_sql
+    review_result -->|verified| risk_gate
+    risk_gate -->|postgres read or safe write| execute_real
+    risk_gate -->|sqlite write or destructive / postgres destructive or bulk >100 rows| confirm
     confirm -->|approved| execute_real
-    confirm -->|rejected / revised| respond
+    confirm -->|rejected / revised| planner
+    execute_real -->|more subrequests| advance_subrequest
+    advance_subrequest --> intent_check
     execute_real --> respond
     respond --> END([END])
 ```
 
 ---
 
-## 2. The 11 LangGraph Nodes (and What Each One Does)
+## 2. The 17 LangGraph Nodes (and What Each One Does)
 
 | # | Node | File | Exact Role |
 |---:|---|---|---|
-| 1 | **`intent_check`** | `agent/nodes/intent.py` | Fast-paths greetings (`hi`/`hello`), creator (`Anuj Kesharwani`), identity (`Quarry DB`), list DBs/tables, and schema explanations (`EXPLAIN_SCHEMA`). Otherwise uses the LLM (`IntentResult`) to classify `db_task`, `data_question`, or `not_db`. |
-| 2 | **`inspect_env`** | `agent/nodes/inspect_env.py` | Inspects available SQLite/Supabase databases, loads cached schemas & row counts (`cached_schema_and_counts`), and runs **autonomous cross-DB discovery** (`db/discovery.py`) when `auto_discover` is enabled or multiple DBs are selected. |
-| 3 | **`planner`** | `agent/nodes/planner.py` | Uses the LLM (`PlanResult`) to break the request into ordered steps (`select_database`, `create_database`, `drop_database`, or `sql`) and declares any `write_actions`. If the request is ambiguous (e.g., `"delete rows?"` without a table/condition), emits `questions`. |
-| 4 | **`clarify`** | `agent/nodes/clarify.py` | Pauses the LangGraph execution with `interrupt()` to ask the user up to 3 rounds of clarifying questions in the UI before resuming seamlessly. |
-| 5 | **`prepare_sandbox`** | `agent/nodes/prepare_sandbox.py` | Prepares execution safely. For **read-only SQLite** plans (and federated DuckDB plans), enters **zero-copy read mode** (`read_only=True`, no file copy). For **write/DDL** plans, snapshots the SQLite `.db` into `workspace/.sandbox/` with a SHA-256 fingerprint. |
-| 6 | **`generate_sql`** | `agent/nodes/generate_sql.py` | Generates type-safe, dialect-accurate SQL statements (`SqlResult`) for the current plan step using only verified schema metadata. Skips SQL generation for `explain_schema`. |
-| 7 | **`static_check`** | `agent/nodes/static_check.py` | Runs **SQLGlot AST validation** (`safety/sql_guard.py` / `safety/guardians.py`) before any SQL executes—blocking stacked writes, unapproved `PRAGMA`s, host-file functions, and syntax errors (retrying up to `MAX_SQL_ATTEMPTS = 3`). |
-| 8 | **`sandbox_run`** | `agent/nodes/sandbox_run.py` | Dry-runs SQL in the isolated sandbox (for writes) or executes directly in **zero-copy read mode** (`run_readonly_query` / DuckDB OLAP cache / `run_federated_query`). Measures exact row impact without modifying live data. |
-| 9 | **`risk_gate`** | `agent/nodes/risk_gate.py` | Evaluates total measured risk (`read`, `write`, `destructive`) and row impact. Read queries and small safe writes proceed automatically; **destructive queries (`DROP`, `DELETE`) or bulk writes (`> 100` rows)** escalate to `confirm`. |
-| 10 | **`confirm`** | `agent/nodes/confirm.py` | Pauses the graph via `interrupt()` and displays an interactive **Human-in-the-Loop (HITL) Approval Card** showing the exact SQL, affected rows, and warnings. Nothing touches the live DB until the user clicks **Approve**. |
-| 11 | **`execute_real`** | `agent/nodes/execute_real.py` | Verifies the live database's SHA-256 fingerprint hasn't drifted while waiting for approval, saves a pre-write backup to `workspace/.backups/`, and commits the approved changes atomically. |
-| 12 | **`respond`** | `agent/nodes/respond.py` | Cleans up any temporary sandbox and synthesizes a grounded, natural-language answer from the verified rows, effects, schema facts, or refusal/identity/creator handlers. |
+| 1 | **`intent_check`** | `agent/nodes/intent.py` | Fast-paths greetings, creator/identity, `list`/`list_tables`, schema/relationship explanations (`agent/meta_fastpath.py`), follow-up run-history Q&A, unambiguous counts, sample rows, distinct values, and single-table `top N`. Otherwise uses `IntentResult`. |
+| 2 | **`inspect_env`** | `agent/nodes/inspect_env.py` | Inspects SQLite/Supabase databases (`cached_schema_and_counts`), scopes tables, and runs cross-DB discovery (`db/discovery.py`) when requested or multi-DB cues exist without spurious single-DB federation. |
+| 3 | **`dual_interpret`** | `agent/nodes/dual_interpret.py` | Runs independent Reader A & Reader B semantic parsers in parallel into `TaskSpec` with bounded DB value profiling (`<db_data>` isolation) and fingerprint-keyed interpretation caching. |
+| 4 | **`reconcile_node`** | `agent/nodes/reconcile.py` | Diffs Reader A and Reader B semantically (`agent/contracts/equivalence.py`), suppresses non-material paraphrases, probes ambiguous distributions, bridges converged specs (`agent/spec_bridge.py`), or raises genuine clarifications / schema-absence abstentions. |
+| 5 | **`planner`** | `agent/nodes/planner.py` | Executes deterministic tier-0 SQL synthesis (counts, samples, distinct values, top-N, numeric ranges, catalog rankings), or plans multi-step reads/writes with `IntentIR` contract binding and schema-graph connectivity proofs (`agent/join_support.py`). |
+| 6 | **`clarify`** | `agent/nodes/clarify.py` | Pauses execution with `interrupt()` for up to `MAX_CLARIFY_ROUNDS = 3` rounds of user clarification before resuming. |
+| 7 | **`prepare_sandbox`** | `agent/nodes/prepare_sandbox.py` | Enters **zero-copy read-only mode** for reads/federation, or snapshots SQLite `.db` files into `workspace/.sandbox/` with SHA-256 fingerprinting for writes/DDL. |
+| 8 | **`generate_sql`** | `agent/nodes/generate_sql.py` | Emits dialect-accurate SQL (`SqlResult`) with repair context (`rejected_sql`, grain hints, outer/self/cross join guidance), or uses pre-verified `verified_read_sql` in zero LLM calls. |
+| 9 | **`static_check`** | `agent/nodes/static_check.py` | Enforces SQLGlot AST guards (`safety/sql_guard.py`, `safety/guardians.py`), join fanout checks (`agent/evidence.py`), unrequested Cartesian join rejection, SQLite `RIGHT`/`FULL OUTER` AST rewrite verification (`agent/join_support.py`), and `IntentIR` contract checks (bounded retries up to `MAX_SQL_ATTEMPTS = 3`). |
+| 10 | **`review_read`** | `agent/nodes/review_read.py` | Verifies complex multi-clause SQL against extracted `read_requirements` before database execution. |
+| 11 | **`sandbox_run`** | `agent/nodes/sandbox_run.py` | Runs verified SQLite/DuckDB OLAP cache/federated reads (rewriting `RIGHT`/`FULL OUTER` joins transparently for SQLite while keeping native joins in DuckDB/Postgres) or sandboxed writes; retries DuckDB compatibility errors safely on SQLite or bounded repair. |
+| 12 | **`review_result`** | `agent/nodes/review_result.py` | Runs deterministic post-execution result grain and semantic verification (`ResultReview`), catching unexpected empty filters or unreduced fanout rows. |
+| 13 | **`risk_gate`** | `agent/nodes/risk_gate.py` | Runs `evaluate_guardians` (`read`, `write`, `destructive`). Data reads run automatically; SQLite non-read mutations and Postgres operations in `CONFIRM_ON = {"destructive"}` (including bulk writes `> 100` rows or revised plans) route to `confirm`. |
+| 14 | **`confirm`** | `agent/nodes/confirm.py` | Pauses via `interrupt()` with the Human-in-the-Loop Approval Card showing exact SQL, sandbox row effects, and warnings until the user clicks **Approve**, **Cancel**, or **Revise**. |
+| 15 | **`execute_real`** | `agent/nodes/execute_real.py` | Verifies live SHA-256 fingerprint match against preview, saves a pre-write backup to `workspace/.backups/`, and commits atomically. |
+| 16 | **`advance_subrequest`** | `agent/graph.py` | Advances multi-question queues (`subrequests`) sequentially while carrying forward run context and `run_id` bindings. |
+| 17 | **`respond`** | `agent/nodes/respond.py` | Cleans up sandboxes and returns zero-LLM schema/relationship explanations, natural narration strictly verified against result grids (`validate_narration`), or typed `FailureOutcome` explanations (`agent/failures.py`). |
 
 *Bonus on-demand module:* **`Argus AI Analyst`** (`agent/argus_analyst.py`) runs deterministic EDA (Data Health Score, Tukey IQR outliers, correlations, SVG chart specs) only when explicitly triggered from the top bar or an analytical deep-dive.
 
 ---
 
-## 3. The 4 Safety Guardians
+## 3. The 4 Safety Guardians & Self-Rectifying Checks
 
-1. **AST & Dialect Guardian:** Parses every query with **SQLGlot** across SQLite, DuckDB, and PostgreSQL dialects—blocking stacked multi-statement writes, dangerous functions, and DDL/write smuggling inside read queries.
-2. **Volume & Impact Guardian:** Dry-runs mutations in an isolated sandbox first and forces Human-in-the-Loop approval whenever a `DELETE`, `DROP`, DDL change, or bulk write (`> 100` rows) is detected.
-3. **Isolation & Drift Guardian:** Enforces `PRAGMA query_only = ON` for read queries, checks **SHA-256 fingerprints** before committing live writes, and creates pre-write backups (`workspace/.backups/`).
-4. **Provenance & Evidence Guardian:** Grounds every natural-language answer strictly in verified SQL outputs, table counts, and foreign-key metadata—never fabricating numbers.
+1. **AST & Dialect Guardian:** Parses every query with **SQLGlot** across SQLite, DuckDB, and PostgreSQL dialects—blocking stacked multi-statement writes, dangerous functions, DDL/write smuggling inside read queries, and unrequested Cartesian joins (`agent/join_support.py`).
+2. **Volume & Impact Guardian:** Dry-runs mutations in an isolated sandbox first and escalates any bulk write (`> 100` rows) to `destructive`; all SQLite writes and all `destructive` operations require Human-in-the-Loop approval at `confirm`.
+3. **Isolation & Drift Guardian:** Enforces `PRAGMA query_only = ON` / read-only DuckDB connections for read queries, checks **SHA-256 fingerprints** before committing live writes, and creates pre-write backups (`workspace/.backups/`).
+4. **Provenance & Evidence Guardian:** Enforces M:N/1:N join-fanout grain checks (`agent/evidence.py`, `agent/verification/`), `IntentIR` entity/output preservation (`agent/intent_ir.py`), and numeric grid-consistency narration (`validate_narration`)—never fabricating numbers or silently masking failed attempts (`agent/failures.py`).
 
 ---
 

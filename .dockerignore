@@ -1,0 +1,20 @@
+# Keep secrets, local databases, caches, and large datasets out of the Docker build context.
+.env
+.env.*
+.venv/
+__pycache__/
+*.pyc
+.git/
+workspace/
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.duckdb
+*.parquet
+frontend/node_modules/
+frontend/dist/
+hardtest_results/
+hardtest_gen/
+docs/
+*.log

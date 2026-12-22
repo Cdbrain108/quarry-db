@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { BrandLogo } from './BrandLogo.jsx';
 
 const TITLE_TEXT = 'Hi, welcome to Quarry DB.';
+const INTRO_SEEN_KEY = 'quarry_intro_seen_v1';
 const SNOW_FLAKES = Array.from({ length: 26 }, (_, i) => ({
   id: i,
   left: `${(i * 37) % 100}%`,
@@ -15,12 +16,24 @@ const SNOW_FLAKES = Array.from({ length: 26 }, (_, i) => ({
 export function Intro() {
   const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const skipParam = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('intro') === '0';
-  const [phase, setPhase] = useState(() => (reduced || skipParam ? 'off' : 'in'));
+  const alreadySeen = (() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(INTRO_SEEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })();
+  const [phase, setPhase] = useState(() => (reduced || skipParam || alreadySeen ? 'off' : 'in'));
   const [typedLen, setTypedLen] = useState(0);
   const [showSubtitle, setShowSubtitle] = useState(false);
 
   useEffect(() => {
     if (phase === 'off') return;
+    try {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
     document.documentElement.classList.add('intro-lock');
     return () => document.documentElement.classList.remove('intro-lock');
   }, [phase]);

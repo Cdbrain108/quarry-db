@@ -1,6 +1,7 @@
 .env
 .venv/
 workspace/
+workspace_archive/
 __pycache__/
 .pytest_cache/
 frontend/node_modules/

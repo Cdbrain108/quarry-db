@@ -47,10 +47,21 @@ class ConnectionReport:
 
 
 def get_url() -> str:
+    from db.pg_tunnel import active_tunnel
+
+    tunnel = active_tunnel()
+    if tunnel is not None:
+        return tunnel.url
     return get_setting("DATABASE_URL")
 
 
 def get_schema(schema: str | None = None) -> str:
+    from db.pg_tunnel import active_tunnel
+
+    if schema is None:
+        tunnel = active_tunnel()
+        if tunnel is not None:
+            return tunnel.schema
     value = (schema or get_setting("DB_SCHEMA", "public")).strip()
     if not value or not value.isascii() or len(value) > 63:
         raise SupabaseConnectionError("DB_SCHEMA must be 1-63 ASCII characters.")
@@ -63,9 +74,18 @@ def get_schema(schema: str | None = None) -> str:
 
 
 def get_mode(mode: str | None = None) -> str:
-    value = (mode or get_setting("DB_MODE", "readwrite")).strip().lower()
+    from db.pg_tunnel import active_tunnel
+
+    if active_tunnel() is not None:
+        if mode is not None and mode.strip().lower() != "read":
+            raise SupabaseConnectionError("Connected PostgreSQL tunnels are read-only.")
+        return "read"
+    value = (mode or get_setting("DB_MODE", "read")).strip().lower()
     if value not in {"read", "readwrite"}:
         raise SupabaseConnectionError("DB_MODE must be `read` or `readwrite`.")
+    if value != 'read' and (get_setting('QUARRY_DEPLOYMENT') != 'local'
+                            or get_setting('QUARRY_AUTH_MODE', 'local') != 'local'):
+        raise SupabaseConnectionError('PostgreSQL is read-only unless QUARRY_DEPLOYMENT and QUARRY_AUTH_MODE are local (DB_MODE=read).')
     return value
 
 
@@ -117,13 +137,25 @@ def safe_error(exc: Exception) -> str:
 
 
 @contextmanager
-def connect(readonly: bool = False, schema: str | None = None) -> Iterator[psycopg.Connection]:
+def connect(
+    readonly: bool = False,
+    schema: str | None = None,
+    *,
+    statement_timeout_ms: int | None = None,
+) -> Iterator[psycopg.Connection]:
     """Open a short-lived connection with search_path restricted to one schema."""
+    from db.pg_tunnel import active_tunnel
+
+    if active_tunnel() is not None:
+        readonly = True
+    if not readonly and get_mode() != 'readwrite':
+        raise SupabaseConnectionError('This PostgreSQL connection is read-only.')
     url = get_url()
     if not url:
-        raise SupabaseConnectionError("Set DATABASE_URL in .env.")
+        raise SupabaseConnectionError("Connect a PostgreSQL tunnel or set DATABASE_URL in .env.")
     validate_url(url)
     target_schema = get_schema(schema)
+    timeout_ms = 5000 if statement_timeout_ms is None else max(1, int(statement_timeout_ms))
     conn = psycopg.connect(
         url,
         autocommit=False,
@@ -138,8 +170,12 @@ def connect(readonly: bool = False, schema: str | None = None) -> Iterator[psyco
             cur.execute(pg_sql.SQL(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, {}; "
                 "SET LOCAL search_path = {}; "
-                "SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '2s'"
-            ).format(pg_sql.SQL("READ ONLY" if readonly else "READ WRITE"), pg_sql.Identifier(target_schema)))
+                "SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = '2s'"
+            ).format(
+                pg_sql.SQL("READ ONLY" if readonly else "READ WRITE"),
+                pg_sql.Identifier(target_schema),
+                pg_sql.Literal(f"{timeout_ms}ms"),
+            ))
         yield conn
     finally:
         conn.close()
@@ -235,7 +271,7 @@ def check_connection(mode: str | None = None, schema: str | None = None, *,
     except (SupabaseConnectionError, psycopg.Error, OSError) as exc:
         return ConnectionReport(
             url=mask_password(url) if url else "",
-            mode=mode or get_setting("DB_MODE", "readwrite"),
+            mode=mode or get_setting("DB_MODE", "read"),
             schema=schema or get_setting("DB_SCHEMA", "public"),
             error=safe_error(exc),
         )

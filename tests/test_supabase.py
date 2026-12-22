@@ -28,8 +28,9 @@ def test_password_is_masked_and_url_is_validated():
 def test_schema_and_mode_are_validated(monkeypatch):
     monkeypatch.delenv("DB_SCHEMA", raising=False)
     monkeypatch.delenv("DB_MODE", raising=False)
+    monkeypatch.setenv("QUARRY_DEPLOYMENT", "local")
     assert get_schema() == "public" and get_schema("agent_data") == "agent_data"
-    assert get_mode() == "readwrite" and get_mode("read") == "read"
+    assert get_mode() == "read" and get_mode("readwrite") == "readwrite"
     for bad_schema in ["public;drop", "pg_catalog", "a" * 64]:
         with pytest.raises(SupabaseConnectionError):
             get_schema(bad_schema)

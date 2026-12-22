@@ -1,0 +1,156 @@
+{
+  "schema_version": "ecc.agent-architecture-audit.report.v1",
+  "executive_verdict": {
+    "overall_health": "high_risk",
+    "primary_failure_mode": "Semantic obligations are lost between interpretation, planning and SQL checks.",
+    "most_urgent_fix": "Prevent derived sources from masking repeated contributions."
+  },
+  "scope": {
+    "target_name": "Quarry DB working tree on v26-merge, 2026-12-16",
+    "model_stack": [
+      "LangGraph",
+      "dual TaskSpec readers",
+      "multi-provider SQL drafting"
+    ],
+    "layers_to_audit": [
+      "interpretation",
+      "clarification",
+      "history",
+      "planning",
+      "SQL evidence",
+      "repair",
+      "sandbox",
+      "result review",
+      "response",
+      "persistence"
+    ]
+  },
+  "findings": [
+    {
+      "severity": "critical",
+      "title": "Derived bridge can hide repeated contributions",
+      "mechanism": "The direct-table join check misses multiplicity behind a SELECT * wrapper.",
+      "source_layer": "SQL evidence",
+      "root_cause": "Key proofs are inconsistent across scopes.",
+      "evidence_refs": [
+        "agent/evidence.py:1269",
+        "agent/evidence.py:1376",
+        "agent/sql_constraints.py:3927"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Prove uniqueness of the complete contribution tuple at the aggregate input."
+    },
+    {
+      "severity": "critical",
+      "title": "Plan can drift from accepted subject and limit",
+      "mechanism": "A changed target and positive limit pass the summary validator.",
+      "source_layer": "Planning and clarification",
+      "root_cause": "A partial summary is checked selectively against a mutable plan.",
+      "evidence_refs": [
+        "agent/intent_ir.py:346",
+        "agent/nodes/clarify.py:95",
+        "agent/nodes/planner.py:1811",
+        "agent/evidence.py:1169"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Freeze stage obligations and independently verify every plan and SQL attempt."
+    },
+    {
+      "severity": "high",
+      "title": "Bucket identity is lost",
+      "mechanism": "Annual grouping can pass a decade comparison.",
+      "source_layer": "Interpretation and SQL evidence",
+      "root_cause": "The comparator omits bucket definitions and the derived grouping check resolves ownership.",
+      "evidence_refs": [
+        "agent/intent_ir.py:298",
+        "agent/sql_constraints.py:3326",
+        "agent/sql_constraints.py:6126"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Bind exact intervals, expression lineage and output grouping."
+    },
+    {
+      "severity": "high",
+      "title": "Stage dependency checks do not establish dataflow",
+      "mechanism": "A nonempty run identifier passes a helper, while checked multi-result plans can be refused.",
+      "source_layer": "Planning and execution",
+      "root_cause": "The reference and requirements lack mandatory stage-scoped proof.",
+      "evidence_refs": [
+        "agent/nodes/planner.py:933",
+        "agent/nodes/planner.py:1697",
+        "agent/sql_constraints.py:6267"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Validate typed dependencies and requirement coverage before removing the conditional cap."
+    },
+    {
+      "severity": "high",
+      "title": "Preview critic rejects valid composite rows",
+      "mechanism": "A repeated first column can trigger retry even when the pair is unique.",
+      "source_layer": "Result review",
+      "root_cause": "The per-entity check assumes the first output is the key.",
+      "evidence_refs": [
+        "agent/nodes/review_result.py:328"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Check a complete proven key when visible and retain static proof otherwise."
+    },
+    {
+      "severity": "high",
+      "title": "Bare missing concepts classify as subjective",
+      "mechanism": "A required fact can become a clarification when alternative interpretations exist.",
+      "source_layer": "Reconciliation",
+      "root_cause": "Absence wording governs the first classification.",
+      "evidence_refs": [
+        "agent/nodes/reconcile.py:2214",
+        "agent/nodes/reconcile.py:2306"
+      ],
+      "confidence": 1,
+      "recommended_fix": "Validate necessary source evidence separately from computable metric choices."
+    }
+  ],
+  "ordered_fix_plan": [
+    {
+      "order": 0,
+      "goal": "Capture replay and close the wrapper gap",
+      "why_now": "A wrong result can pass evidence.",
+      "expected_effect": "Equivalent unsafe forms reject consistently."
+    },
+    {
+      "order": 1,
+      "goal": "Freeze stage contracts",
+      "why_now": "Planner output cannot define its own target.",
+      "expected_effect": "Retry and clarification preserve accepted fields."
+    },
+    {
+      "order": 2,
+      "goal": "Prove contributions and grain",
+      "why_now": "Safe joins and repeated bridges require different proofs.",
+      "expected_effect": "Valid measures survive and duplicated contributions fail."
+    },
+    {
+      "order": 3,
+      "goal": "Resolve stage edges",
+      "why_now": "Multi-step reads need verified inputs.",
+      "expected_effect": "Consumers use the correct producer."
+    },
+    {
+      "order": 4,
+      "goal": "Separate evidence and ambiguity",
+      "why_now": "Equivalent readings and absent facts waste clarification rounds.",
+      "expected_effect": "Only material choices reach users."
+    },
+    {
+      "order": 5,
+      "goal": "Prove conditional metrics and periods",
+      "why_now": "Correct columns can still yield wrong populations.",
+      "expected_effect": "Buckets and metric inputs match the request."
+    },
+    {
+      "order": 6,
+      "goal": "Consolidate modules and gate rollout",
+      "why_now": "Duplicated rules allow drift.",
+      "expected_effect": "One semantic decision per scope with independently checked releases."
+    }
+  ]
+}

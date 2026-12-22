@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, ChevronRight, Code2, Database, KeyRound,
-  Layers, LayoutGrid, Link2, MessageSquare, Plus, RefreshCw, Search,
-  Sparkles, Table2, UploadCloud, X,
+  Check, ChevronDown, ChevronRight, Code2, Compass, Database, KeyRound,
+  Layers, LayoutGrid, Link2, LogIn, MessageSquare, PlugZap, Plus, RefreshCw, Search,
+  Sparkles, Table2, UploadCloud, UserCheck, X,
 } from 'lucide-react';
 import { Brand } from './main.jsx';
 import { ThemeToggle } from './ThemeToggle.jsx';
+import { useWorkspaceLayer } from './workspaceNavigation.js';
 
 export function TopTaskbar({
   session,
   sessionsCount,
   catalogDatabases,
-  supabaseConfigured,
+  pgTunnel,
+  onOpenTunnel,
   activeDb,
   selectedContext,
   viewTab,
@@ -40,13 +42,21 @@ export function TopTaskbar({
   onToggleParticles,
   onGoHome,
   hasResult,
-  hasArgus,
+  authUser,
+  onOpenAuth,
+  onOpenSchemaCards,
+  onOpenGuide,
 }) {
   const [dbMenuOpen, setDbMenuOpen] = useState(false);
   const [expandedDb, setExpandedDb] = useState('');
   const [expandedTable, setExpandedTable] = useState('');
   const [scrolledGlass, setScrolledGlass] = useState(false);
   const menuRef = useRef(null);
+  const triggerRef = useRef(null);
+  useWorkspaceLayer(dbMenuOpen, () => {
+    setDbMenuOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  });
   const backend = session?.backend ?? 'sqlite';
   const busy = !!session?.busy;
   const pending = !!session?.pending;
@@ -66,21 +76,15 @@ export function TopTaskbar({
   }, [dbMenuOpen, activeDb, expandedDb]);
 
   useEffect(() => {
+    if (!dbMenuOpen) return;
     function onOutside(event) {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
         setDbMenuOpen(false);
       }
     }
-    function onKey(event) {
-      if (event.key === 'Escape') setDbMenuOpen(false);
-    }
     document.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, []);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [dbMenuOpen]);
 
   const totalSelectedTables = Object.values(selectedContext).reduce((sum, list) => sum + list.length, 0);
   const selectedDbNames = Object.keys(selectedContext);
@@ -99,7 +103,7 @@ export function TopTaskbar({
 
           <div className="taskbar-divider" aria-hidden="true" />
 
-          <div className="source-pills" role="group" aria-label="Database backend">
+          <div className="source-pills" role="group" aria-label="Database connection">
             <button
               type="button"
               className={`source-pill${backend === 'sqlite' ? ' is-active' : ''}`}
@@ -110,12 +114,13 @@ export function TopTaskbar({
             </button>
             <button
               type="button"
-              className={`source-pill${backend === 'postgres' ? ' is-active' : ''}`}
-              disabled={locked || (!supabaseConfigured && backend !== 'postgres')}
-              title={!supabaseConfigured ? 'Set DATABASE_URL in .env to enable Supabase' : 'Supabase PostgreSQL'}
-              onClick={() => backend !== 'postgres' && onSwitchBackend('postgres')}
+              className={`source-pill tunnel-pill${backend === 'postgres' ? ' is-active' : ''}${pgTunnel?.connected ? ' is-connected' : ''}`}
+              disabled={locked}
+              title={pgTunnel?.connected ? `Connected: ${pgTunnel.masked_url} (${pgTunnel.schema})` : 'Connect your own Supabase / PostgreSQL URI via secure session tunnel'}
+              onClick={onOpenTunnel}
             >
-              Supabase
+              {pgTunnel?.connected ? <span className="tunnel-live-dot" aria-hidden="true" /> : <PlugZap size={12} aria-hidden="true" />}
+              <span>{pgTunnel?.connected ? (pgTunnel.label || 'PG Tunnel') : 'Connect PG Tunnel'}</span>
             </button>
           </div>
 
@@ -124,6 +129,7 @@ export function TopTaskbar({
             <button
               type="button"
               className={`db-trigger${dbMenuOpen ? ' is-open' : ''}`}
+              ref={triggerRef}
               disabled={locked}
               onClick={() => setDbMenuOpen(open => !open)}
               aria-expanded={dbMenuOpen}
@@ -221,7 +227,7 @@ export function TopTaskbar({
                                           <span>{rel.name}</span>
                                           <small>
                                             {rel.columns.length} cols
-                                            {rel.row_count != null ? ` · ${rel.row_count.toLocaleString()} rows` : ''}
+                                            {rel.row_count != null ? ` · ${rel.row_count_estimated ? '≈' : ''}${rel.row_count.toLocaleString()} rows` : ''}
                                           </small>
                                         </button>
                                       </div>
@@ -287,6 +293,24 @@ export function TopTaskbar({
         </nav>
 
         <div className="taskbar-right">
+          <button
+            type="button"
+            className="taskbar-btn"
+            onClick={() => onOpenSchemaCards?.(activeDb)}
+            title="Open Database Schema Cards (ER diagrams & key layouts)"
+          >
+            <Layers size={15} />
+            <span className="btn-label">Cards</span>
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onOpenGuide}
+            title="Workspace tour & Anuj's quick guide"
+            aria-label="Open workspace guide"
+          >
+            <Compass size={15} />
+          </button>
           <button type="button" className="taskbar-btn" onClick={onOpenSessions} title="Switch or create chat sessions">
             <MessageSquare size={15} />
             <span className="btn-label">Sessions</span>
@@ -320,6 +344,15 @@ export function TopTaskbar({
             <Sparkles size={13} />
           </button>
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          <button
+            type="button"
+            className={`taskbar-btn${authUser ? ' is-authed' : ''}`}
+            onClick={onOpenAuth}
+            title={authUser ? `Google account: ${authUser.displayName || authUser.email}` : 'Sign in with Google to save chats'}
+          >
+            {authUser ? <UserCheck size={15} /> : <LogIn size={15} />}
+            <span className="btn-label">{authUser ? (authUser.displayName?.split(' ')[0] || 'Google') : 'Sign in'}</span>
+          </button>
         </div>
       </div>
 

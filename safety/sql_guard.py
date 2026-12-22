@@ -4,6 +4,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.tokens import TokenType
 
+import config
 from db.manager import clean_identifier
 
 
@@ -14,6 +15,135 @@ WRITES = (exp.Insert, exp.Update, exp.Delete)
 DDL = (exp.Create, exp.Alter, exp.Drop)
 BLOCKED_FUNCTIONS = {"load_extension", "readfile", "writefile", "eval", "fts3_tokenizer"}
 TABLE_FUNCTIONS = {"json_each", "json_tree", "jsonb_each", "jsonb_tree"}
+
+# Reserved-word alias sets per dialect and AST context (column alias, table alias, CTE name).
+# SQLite sets were probed empirically against stdlib sqlite3 (3.49.1): AS-column and
+# AS-table contexts reject the same core clause words, implicit column aliases also
+# reject operator words (glob/like/match/regexp/indexed), CTE names also reject
+# "recursive". Join words (left/right/full/outer/inner/cross/natural) stay legal
+# after AS in SQLite, so they are deliberately absent from the column/table sets;
+# the implicit forms that sqlglot parses poorly already fail parsing. "cast" is
+# likewise legal as a SQLite alias (FROM t cast executes), so it is absent.
+# PostgreSQL sets derive from the PostgreSQL fully-reserved keyword categories
+# (no PG engine is available here); "asc/desc/end/window" are ColLabel-legal after
+# AS, so the column set excludes them while table/CTE contexts keep the full core.
+# DuckDB sets were probed against duckdb 2.0.1: AS-column aliases accept every
+# probed word, so the column set keeps the implicit-alias rejects minus the
+# AS-legal words above; table/CTE contexts share one large reject set.
+_SQLITE_AS_BAD = {
+    "join", "is", "from", "select", "where", "group", "order", "case", "when", "then",
+    "else", "distinct", "all", "and", "or", "not", "in", "between", "exists", "union",
+    "except", "intersect", "limit", "having", "on", "using", "collate", "escape",
+    "isnull", "notnull", "null", "primary", "foreign", "check", "constraint", "default",
+    "references", "unique", "as", "to", "values", "set", "returning", "add", "alter",
+    "create", "delete", "drop", "insert", "update", "table", "index", "commit",
+    "transaction", "autoincrement", "deferrable", "nothing",
+}
+_PG_CORE_RESERVED = {
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric",
+    "authorization", "binary", "both", "case", "cast", "check", "collate", "collation",
+    "column", "concurrently", "constraint", "create", "cross", "current_catalog",
+    "current_date", "current_role", "current_schema", "current_time", "current_timestamp",
+    "current_user", "default", "deferrable", "desc", "distinct", "do", "else", "end",
+    "except", "false", "fetch", "for", "foreign", "freeze", "from", "full", "grant",
+    "group", "having", "ilike", "in", "initially", "inner", "intersect", "into", "is",
+    "isnull", "join", "lateral", "leading", "left", "like", "limit", "localtime",
+    "localtimestamp", "natural", "not", "notnull", "null", "offset", "on", "only", "or",
+    "order", "outer", "overlaps", "placing", "primary", "references", "returning",
+    "right", "select", "session_user", "similar", "some", "symmetric", "table",
+    "tablesample", "then", "to", "trailing", "true", "union", "unique", "user", "using",
+    "variadic", "verbose", "when", "where", "window", "with",
+}
+_DUCKDB_TABLE_BAD = {
+    "asc", "by", "end", "left", "right", "full", "outer", "inner", "cross", "natural",
+    "join", "is", "from", "select", "where", "group", "order", "cast", "case", "when",
+    "then", "else", "distinct", "all", "and", "or", "not", "in", "like", "glob", "union",
+    "except", "intersect", "limit", "having", "on", "using", "window", "collate",
+    "isnull", "notnull", "null", "primary", "foreign", "check", "constraint", "default",
+    "references", "unique", "as", "to", "returning", "create", "table", "deferrable",
+    "desc", "both", "leading", "trailing", "lateral", "authorization", "concurrently",
+    "freeze", "ilike", "overlaps", "placing", "similar", "some", "symmetric",
+    "tablesample", "true", "false", "verbose", "analyse", "analyze", "any", "array",
+    "binary", "column", "do", "fetch", "for", "initially", "only", "variadic", "with",
+}
+RESERVED_ALIAS_SETS = {
+    "sqlite": {
+        "column": _SQLITE_AS_BAD | {"glob", "like", "match", "regexp", "indexed"},
+        "table": set(_SQLITE_AS_BAD),
+        "cte": _SQLITE_AS_BAD | {"recursive"},
+    },
+    "postgres": {
+        "column": _PG_CORE_RESERVED - {"asc", "desc", "end", "window"},
+        "table": set(_PG_CORE_RESERVED),
+        "cte": set(_PG_CORE_RESERVED),
+    },
+    "duckdb": {
+        "column": {
+            "join", "is", "from", "select", "where", "group", "order", "cast", "case",
+            "when", "then", "else", "distinct", "all", "and", "or", "not", "in", "like",
+            "glob", "union", "except", "intersect", "limit", "having", "on", "using",
+            "collate", "escape", "null", "primary", "foreign", "check", "constraint",
+            "default", "references", "unique", "as", "to", "returning", "create",
+            "table", "deferrable", "both", "leading", "trailing", "lateral",
+            "authorization", "concurrently", "freeze", "ilike", "overlaps", "placing",
+            "similar", "some", "symmetric", "tablesample", "true", "false", "verbose",
+            "analyse", "analyze", "any", "array", "binary", "column", "do", "fetch",
+            "for", "initially", "only", "variadic", "with",
+        },
+        "table": set(_DUCKDB_TABLE_BAD),
+        "cte": _DUCKDB_TABLE_BAD | {"recursive"},
+    },
+}
+
+
+def reserved_alias_error(expression: exp.Expression, dialect: str = "sqlite") -> str | None:
+    """Reject unquoted reserved keywords used as aliases, walked on the sqlglot AST.
+
+    Covers explicit and implicit column aliases (exp.Alias), table aliases
+    (exp.TableAlias, including derived tables), CTE names, and CTE/table
+    column-name lists. Quoted identifiers pass; operators such as IS NULL are
+    not Alias nodes, so they never match. Returns a repairable error or None.
+    """
+    sets = RESERVED_ALIAS_SETS.get(dialect)
+    if sets is None:
+        return None
+
+    def check(identifier, context: str) -> str | None:
+        if not isinstance(identifier, exp.Identifier) or identifier.args.get("quoted"):
+            return None
+        if identifier.name.casefold() in sets[context]:
+            return (f"Reserved keyword '{identifier.name}' cannot be used as an unquoted "
+                    f"{context} alias in {dialect}; quote it or rename the alias.")
+        return None
+
+    cte_alias_ids = set()
+    for cte in expression.find_all(exp.CTE):
+        table_alias = cte.args.get("alias")
+        if isinstance(table_alias, exp.TableAlias):
+            cte_alias_ids.add(id(table_alias))
+            if error := check(table_alias.this, "cte"):
+                return error
+            for column in table_alias.args.get("columns") or ():
+                if error := check(column, "column"):
+                    return error
+        elif error := check(table_alias, "cte"):
+            return error
+    for alias in expression.find_all(exp.Alias):
+        target = alias.args.get("alias")
+        if isinstance(target, exp.TableAlias):
+            if error := check(target.this, "table"):
+                return error
+        elif error := check(target, "column"):
+            return error
+    for table_alias in expression.find_all(exp.TableAlias):
+        if id(table_alias) in cte_alias_ids:
+            continue
+        if error := check(table_alias.this, "table"):
+            return error
+        for column in table_alias.args.get("columns") or ():
+            if error := check(column, "column"):
+                return error
+    return None
 
 
 class SQLiteTokenizer(sqlglot.Dialect.get_or_raise("sqlite").tokenizer_class):
@@ -88,9 +218,17 @@ def validate(expression: exp.Expression, known: dict[str, str]) -> None:
         raise ValueError("Only SQLite queries, INSERT/UPDATE/DELETE, and supported table, index or view DDL are permitted.")
     if expression.find(exp.TemporaryProperty, exp.VirtualProperty, exp.Into):
         raise ValueError("Temporary or virtual objects and SELECT INTO are not supported.")
+    if error := reserved_alias_error(expression, "sqlite"):
+        raise ValueError(error)
     for function in expression.find_all(exp.Anonymous):
         name = function.name.lower()
-        if name in BLOCKED_FUNCTIONS or name.startswith("pragma_"):
+        if name.startswith("pragma_"):
+            raise ValueError(
+                f'Function "{name}" is not permitted in generated SQL. '
+                "Do not use pragma_* functions or sqlite_master catalog queries to answer "
+                "schema questions; use only the supplied inspector schema (table and column names) instead."
+            )
+        if name in BLOCKED_FUNCTIONS:
             raise ValueError(f'Function "{name}" is not permitted.')
 
     target = target_of(expression)
@@ -111,6 +249,8 @@ def validate(expression: exp.Expression, known: dict[str, str]) -> None:
     tables = {name for name, entry in known.items() if entry != "index"}
     for table in expression.find_all(exp.Table):
         name = table.name.lower()
+        if name == config.RECEIPT_TABLE:
+            raise ValueError('This table is reserved for managed operation receipts.')
         if table.catalog or (table.db and table.db.lower() != "main"):
             raise ValueError("Only the main database schema is permitted.")
         if isinstance(table.this, exp.Func):

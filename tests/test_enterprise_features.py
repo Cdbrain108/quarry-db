@@ -82,6 +82,9 @@ def test_federated_cross_db_join_and_autonomous_discovery(scripted_model):
         assert reply["last_run"]["status"] == "done"
         assert set(reply["last_run"]["federated_dbs"]) == {"customers_db", "employees_db"}
         assert reply["last_run"]["result"]["rows"] == [["Maya Chen", "Enterprise", "Staff Engineer"]]
+        grid, = reply["last_run"]["result_sets"]
+        assert grid["engine"] == "duckdb"
+        assert reply["last_run"]["actual_engine_sql"] == [grid["sql"]]
         assert reply["last_run"]["guardian_report"]["isolation_guardian"]["status"] == "verified"
 
 
@@ -114,18 +117,11 @@ def test_volume_guardian_escalates_bulk_write_to_hitl(monkeypatch, scripted_mode
         assert paused["pending"]["guardian_report"]["volume_guardian"]["status"] == "escalated"
 
 
-def test_argus_analyst_and_multi_session_management():
+def test_multi_session_management():
     with client_for(None) as client:
         headers = open_workspace(client)
         assert post(client, headers, "sample")["active_db"] == "retail_demo"
         post(client, headers, "sample/report")
-        analyzed = post(client, headers, "argus/analyze", json={})
-        assert analyzed["argus_report"]["health"]["score"] > 0
-        assert len(analyzed["argus_report"]["charts"]) >= 1
-
-        asked = post(client, headers, "argus/ask", json={"question": "Check data health and outliers"})
-        assert asked["messages"][-1]["argus"] is True
-        assert "Health Score" in asked["messages"][-1]["text"]
 
         second = client.post("/api/sessions", json={"title": "Second investigation"})
         assert second.status_code == 201
