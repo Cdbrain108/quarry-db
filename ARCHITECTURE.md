@@ -16,7 +16,11 @@ flowchart TD
     inspect_env -->|missing DB / list / explain_schema / conversation_qa| respond
     inspect_env -->|ambiguous DB| clarify
     inspect_env -->|fast path| planner
+    inspect_env -->|inspection probe| plan_inspection
     inspect_env -->|standard read| dual_interpret
+    plan_inspection -->|probe SQL ready| prepare_sandbox
+    plan_inspection -->|failed| respond
+    plan_inspection -->|more subrequests| advance_subrequest
     dual_interpret --> reconcile_node
     reconcile_node -->|ask_user| clarify
     reconcile_node -->|high-confidence spec| prepare_sandbox
@@ -51,29 +55,30 @@ flowchart TD
 
 ---
 
-## 2. The 17 LangGraph Nodes (and What Each One Does)
+## 2. The 18 LangGraph Nodes (and What Each One Does)
+
+Verified directly against [`build_graph()` in `agent/graph.py`](agent/graph.py): 17 node modules under `agent/nodes/` plus `advance_subrequest` in `agent/graph.py`.
 
 | # | Node | File | Exact Role |
 |---:|---|---|---|
 | 1 | **`intent_check`** | `agent/nodes/intent.py` | Fast-paths greetings, creator/identity, `list`/`list_tables`, schema/relationship explanations (`agent/meta_fastpath.py`), follow-up run-history Q&A, unambiguous counts, sample rows, distinct values, and single-table `top N`. Otherwise uses `IntentResult`. |
 | 2 | **`inspect_env`** | `agent/nodes/inspect_env.py` | Inspects SQLite/Supabase databases (`cached_schema_and_counts`), scopes tables, and runs cross-DB discovery (`db/discovery.py`) when requested or multi-DB cues exist without spurious single-DB federation. |
-| 3 | **`dual_interpret`** | `agent/nodes/dual_interpret.py` | Runs independent Reader A & Reader B semantic parsers in parallel into `TaskSpec` with bounded DB value profiling (`<db_data>` isolation) and fingerprint-keyed interpretation caching. |
-| 4 | **`reconcile_node`** | `agent/nodes/reconcile.py` | Diffs Reader A and Reader B semantically (`agent/contracts/equivalence.py`), suppresses non-material paraphrases, probes ambiguous distributions, bridges converged specs (`agent/spec_bridge.py`), or raises genuine clarifications / schema-absence abstentions. |
-| 5 | **`planner`** | `agent/nodes/planner.py` | Executes deterministic tier-0 SQL synthesis (counts, samples, distinct values, top-N, numeric ranges, catalog rankings), or plans multi-step reads/writes with `IntentIR` contract binding and schema-graph connectivity proofs (`agent/join_support.py`). |
-| 6 | **`clarify`** | `agent/nodes/clarify.py` | Pauses execution with `interrupt()` for up to `MAX_CLARIFY_ROUNDS = 3` rounds of user clarification before resuming. |
-| 7 | **`prepare_sandbox`** | `agent/nodes/prepare_sandbox.py` | Enters **zero-copy read-only mode** for reads/federation, or snapshots SQLite `.db` files into `workspace/.sandbox/` with SHA-256 fingerprinting for writes/DDL. |
-| 8 | **`generate_sql`** | `agent/nodes/generate_sql.py` | Emits dialect-accurate SQL (`SqlResult`) with repair context (`rejected_sql`, grain hints, outer/self/cross join guidance), or uses pre-verified `verified_read_sql` in zero LLM calls. |
-| 9 | **`static_check`** | `agent/nodes/static_check.py` | Enforces SQLGlot AST guards (`safety/sql_guard.py`, `safety/guardians.py`), join fanout checks (`agent/evidence.py`), unrequested Cartesian join rejection, SQLite `RIGHT`/`FULL OUTER` AST rewrite verification (`agent/join_support.py`), and `IntentIR` contract checks (bounded retries up to `MAX_SQL_ATTEMPTS = 3`). |
-| 10 | **`review_read`** | `agent/nodes/review_read.py` | Verifies complex multi-clause SQL against extracted `read_requirements` before database execution. |
-| 11 | **`sandbox_run`** | `agent/nodes/sandbox_run.py` | Runs verified SQLite/DuckDB OLAP cache/federated reads (rewriting `RIGHT`/`FULL OUTER` joins transparently for SQLite while keeping native joins in DuckDB/Postgres) or sandboxed writes; retries DuckDB compatibility errors safely on SQLite or bounded repair. |
-| 12 | **`review_result`** | `agent/nodes/review_result.py` | Runs deterministic post-execution result grain and semantic verification (`ResultReview`), catching unexpected empty filters or unreduced fanout rows. |
-| 13 | **`risk_gate`** | `agent/nodes/risk_gate.py` | Runs `evaluate_guardians` (`read`, `write`, `destructive`). Data reads run automatically; SQLite non-read mutations and Postgres operations in `CONFIRM_ON = {"destructive"}` (including bulk writes `> 100` rows or revised plans) route to `confirm`. |
-| 14 | **`confirm`** | `agent/nodes/confirm.py` | Pauses via `interrupt()` with the Human-in-the-Loop Approval Card showing exact SQL, sandbox row effects, and warnings until the user clicks **Approve**, **Cancel**, or **Revise**. |
-| 15 | **`execute_real`** | `agent/nodes/execute_real.py` | Verifies live SHA-256 fingerprint match against preview, saves a pre-write backup to `workspace/.backups/`, and commits atomically. |
-| 16 | **`advance_subrequest`** | `agent/graph.py` | Advances multi-question queues (`subrequests`) sequentially while carrying forward run context and `run_id` bindings. |
-| 17 | **`respond`** | `agent/nodes/respond.py` | Cleans up sandboxes and returns zero-LLM schema/relationship explanations, natural narration strictly verified against result grids (`validate_narration`), or typed `FailureOutcome` explanations (`agent/failures.py`). |
-
-*Bonus on-demand module:* **`Argus AI Analyst`** (`agent/argus_analyst.py`) runs deterministic EDA (Data Health Score, Tukey IQR outliers, correlations, SVG chart specs) only when explicitly triggered from the top bar or an analytical deep-dive.
+| 3 | **`plan_inspection`** | `agent/nodes/plan_inspection.py` | Compiles verified deterministic inspection jobs (join row-count profiles, histograms, grain examples via `db/join_probes.py`) into ordinary read-only plan steps handed into the protected sandbox/guardian pipeline. Never executes SQL directly. |
+| 4 | **`dual_interpret`** | `agent/nodes/dual_interpret.py` | Runs independent Reader A & Reader B semantic parsers in parallel into `TaskSpec` with bounded DB value profiling (`<db_data>` isolation) and fingerprint-keyed interpretation caching. |
+| 5 | **`reconcile_node`** | `agent/nodes/reconcile.py` | Diffs Reader A and Reader B semantically (`agent/contracts/equivalence.py`), suppresses non-material paraphrases, probes ambiguous distributions, bridges converged specs (`agent/spec_bridge.py`), or raises genuine clarifications / schema-absence abstentions. |
+| 6 | **`planner`** | `agent/nodes/planner.py` | Executes deterministic tier-0 SQL synthesis (counts, samples, distinct values, top-N, numeric ranges, catalog rankings), or plans multi-step reads/writes with `IntentIR` contract binding and schema-graph connectivity proofs (`agent/join_support.py`). |
+| 7 | **`clarify`** | `agent/nodes/clarify.py` | Pauses execution with `interrupt()` for up to `MAX_CLARIFY_ROUNDS = 3` rounds of user clarification before resuming. |
+| 8 | **`prepare_sandbox`** | `agent/nodes/prepare_sandbox.py` | Enters **zero-copy read-only mode** for reads/federation, or snapshots SQLite `.db` files into `workspace/.sandbox/` with SHA-256 fingerprinting for writes/DDL. |
+| 9 | **`generate_sql`** | `agent/nodes/generate_sql.py` | Emits dialect-accurate SQL (`SqlResult`) with repair context (`rejected_sql`, grain hints, outer/self/cross join guidance), or uses pre-verified `verified_read_sql` in zero LLM calls. |
+| 10 | **`static_check`** | `agent/nodes/static_check.py` | Enforces SQLGlot AST guards (`safety/sql_guard.py`, `safety/guardians.py`), join fanout checks (`agent/evidence.py`), unrequested Cartesian join rejection, SQLite `RIGHT`/`FULL OUTER` AST rewrite verification (`agent/join_support.py`), and `IntentIR` contract checks (bounded retries up to `MAX_SQL_ATTEMPTS = 3`). |
+| 11 | **`review_read`** | `agent/nodes/review_read.py` | Verifies complex multi-clause SQL against extracted `read_requirements` before database execution. |
+| 12 | **`sandbox_run`** | `agent/nodes/sandbox_run.py` | Runs verified SQLite/DuckDB OLAP cache/federated reads (rewriting `RIGHT`/`FULL OUTER` joins transparently for SQLite while keeping native joins in DuckDB/Postgres) or sandboxed writes; retries DuckDB compatibility errors safely on SQLite or bounded repair. |
+| 13 | **`review_result`** | `agent/nodes/review_result.py` | Runs deterministic post-execution result grain and semantic verification (`ResultReview`), catching unexpected empty filters or unreduced fanout rows. |
+| 14 | **`risk_gate`** | `agent/nodes/risk_gate.py` | Runs `evaluate_guardians` (`read`, `write`, `destructive`). Data reads run automatically; SQLite non-read mutations and Postgres operations in `CONFIRM_ON = {"destructive"}` (including bulk writes `> 100` rows or revised plans) route to `confirm`. |
+| 15 | **`confirm`** | `agent/nodes/confirm.py` | Pauses via `interrupt()` with the Human-in-the-Loop Approval Card showing exact SQL, sandbox row effects, and warnings until the user clicks **Approve**, **Cancel**, or **Revise**. |
+| 16 | **`execute_real`** | `agent/nodes/execute_real.py` | Verifies live SHA-256 fingerprint match against preview, saves a pre-write backup to `workspace/.backups/`, and commits atomically. |
+| 17 | **`advance_subrequest`** | `agent/graph.py` | Advances multi-question queues (`subrequests`) sequentially while carrying forward run context and `run_id` bindings. |
+| 18 | **`respond`** | `agent/nodes/respond.py` | Cleans up sandboxes and returns zero-LLM schema/relationship explanations, natural narration strictly verified against result grids (`validate_narration`), or typed `FailureOutcome` explanations (`agent/failures.py`). |
 
 ---
 
@@ -103,7 +108,7 @@ Implemented in [`db/olap_cache.py`](db/olap_cache.py) and wired into [`run_reado
 1. **Threshold (`>= 50 MiB`):** Small SQLite databases run directly in SQLite (`< 1 ms`). Any SQLite database `50 MiB` or larger (such as `tpch_sf1.db` at `2.08 GB`) automatically builds a companion columnar cache at `workspace/.olap_cache/<name>.duckdb` (`266 MB` compressed!).
 2. **Type Inference (`typeof()`):** Because SQLite often leaves columns untyped (`""`), `ensure_duckdb_cache()` samples each column with SQLite `typeof()` and casts integers to `BIGINT` and floats/decimals to `DOUBLE` before materializing the DuckDB tables.
 3. **Freshness Tracking (`.meta.json`):** Stores the source `.db`'s `size` and `mtime_ns`. If an approved write modifies the live SQLite database, the cache is automatically invalidated and rebuilt.
-4. **Transparent Execution:** Read-only `SELECT` queries are transpiled from SQLite syntax to DuckDB syntax via `sqlglot`, executed in parallel DuckDB (`384 MB` memory limit on the cloud VM), and fall back transparently to SQLite if any SQLite-specific syntax isn't supported.
+4. **Transparent Execution:** Read-only `SELECT` queries are transpiled from SQLite syntax to DuckDB syntax via `sqlglot`, executed in parallel DuckDB (adaptive memory limit based on host RAM), and fall back transparently to SQLite if any SQLite-specific syntax isn't supported.
 
 *Benchmark impact on `tpch_sf1` (`8.66M` rows):*
 - **5-table CTE + `DENSE_RANK()` window query:** `> 30s` timeout in SQLite → **`5.01s`** in DuckDB OLAP.
@@ -121,7 +126,7 @@ Implemented in [`db/olap_cache.py`](db/olap_cache.py) and wired into [`run_reado
 
 ---
 
-## 7. Production Deployment Topology
+## 7. Deployment Topology
 
 - **Frontend (Firebase Hosting):** `https://quarry-db.web.app` serves the React/Vite bundle (`frontend/dist`) globally over HTTPS.
-- **Backend (Google Cloud VM `autoapply-worker` / `34.59.2.73`):** Runs `quarry-db.service` (`uvicorn web.api:app` on `127.0.0.1:8016`) behind `nginx` HTTPS reverse proxy (`https://34-59-2-73.sslip.io/quarry/api/...`), alongside `workspace/tpch_sf1.db` (`2.08 GB`) and its pre-warmed `.olap_cache/tpch_sf1.duckdb` (`266 MB`).
+- **Backend API (FastAPI + Uvicorn):** Runs `web.api:app` over HTTPS serving workspace sessions, DuckDB `.olap_cache`, local SQLite datasets, and user-supplied PostgreSQL / Supabase tunnel connections.

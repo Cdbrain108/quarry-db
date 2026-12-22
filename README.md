@@ -2,7 +2,7 @@
 
 > **Live Demo:** [https://quarry-db.web.app](https://quarry-db.web.app) · **Architecture Deep-Dive:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-Quarry DB is a natural-language SQL workspace and multi-layer agentic data assistant for large local SQLite databases (including multi-million-row datasets like **TPC-H SF1** and **MovieLens 32M**), cross-database federated queries, and Supabase PostgreSQL. You ask questions or request changes in plain English, and a **17-node LangGraph** state machine fast-paths common metadata/lookup requests, runs dual semantic interpretation + contract reconciliation for complex analytical questions, validates every query through **4 Guardians**, join-fanout checks, and **SQLGlot**, accelerates analytical reads via an automatic **DuckDB `.olap_cache`**, isolates writes in a disposable sandbox, and pauses for **Human-in-the-Loop (HITL)** approval before applying SQLite mutations or destructive/bulk changes.
+Quarry DB is a natural-language SQL workspace and multi-layer agentic data assistant for large local SQLite databases (including multi-million-row datasets like **IMDb** and **MovieLens 32M**), cross-database federated queries, and PostgreSQL / Supabase tunnels. You ask questions or request changes in plain English, and an **18-node LangGraph** state machine fast-paths common metadata/lookup requests, compiles deterministic inspection probes when applicable, runs dual semantic interpretation + contract reconciliation for complex analytical questions, validates every query through **4 Guardians**, join-fanout checks, and **SQLGlot**, accelerates analytical reads via an automatic **DuckDB `.olap_cache`**, isolates writes in a disposable sandbox, and pauses for **Human-in-the-Loop (HITL)** approval before applying SQLite mutations or destructive/bulk changes.
 
 - **Architecture & Workflow Guide:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Local Setup:** [docs/SETUP.md](docs/SETUP.md)
@@ -12,12 +12,12 @@ Quarry DB is a natural-language SQL workspace and multi-layer agentic data assis
 
 ## Live Architecture & Key Capabilities
 
-- **Live Web App & Cloud Deployment:** Hosted on Firebase Hosting ([https://quarry-db.web.app](https://quarry-db.web.app)) backed by FastAPI + Uvicorn (`quarry-db.service`) running on a 4-vCPU / 15 GiB RAM GCP VM (`argus-samvaad-server`) behind an encrypted SSH tunnel and Nginx HTTPS reverse proxy (`https://34-59-2-73.sslip.io/quarry/`).
+- **Live Web App:** Hosted on Firebase Hosting ([https://quarry-db.web.app](https://quarry-db.web.app)) backed by a FastAPI + Uvicorn API serving workspace sessions, DuckDB OLAP acceleration, and PostgreSQL/Supabase tunnel connections.
 - **DuckDB OLAP Cache (`.olap_cache`):** Any SQLite database `>= 50 MiB` (`OLAP_CACHE_MIN_BYTES`) automatically materializes a compressed columnar `.duckdb` snapshot in `workspace/.olap_cache/` keyed by source `size` and `mtime_ns`. Read-only `SELECT`s transpile via SQLGlot (`sqlite -> duckdb`) with adaptive host-RAM limits and disk spill, falling back transparently to SQLite if needed.
 - **4-Guardian Safety & Sandbox Engine:** Every SQL query passes AST inspection (`safety/sql_guard.py`, `safety/postgres_guard.py`), Guardian checks (`safety/guardians.py`), SQLite `set_authorizer` enforcement, and pre-write snapshot fingerprinting + backups before live execution.
 - **Human-in-the-Loop (HITL) in Chat & Cards:** Destructive operations pause at `confirm` via LangGraph `interrupt()`. You can approve, cancel, or type revision feedback directly inside the chat composer (`#workspace-prompt`) or via the Guardian review card.
 - **Conversation Memory & Error Recovery:** Retains `[db=...] [sql=...]` context across turns (including failed turns), routes conversational meta-questions directly via `conversation_qa`, and provides schema-grounded LLM explanations + offline database fallbacks during outages.
-- **Argus EDA Integration & File Imports:** Run instant exploratory data analysis on results (`agent/argus_analyst.py`), upload CSV/TSV/Excel/JSON files into SQLite, or query across multiple SQLite databases via DuckDB federation (`db/federated.py`).
+- **File Imports, Schema Cards & Federation:** Upload CSV/TSV/Excel/JSON/Parquet files into SQLite, inspect auto-generated ER Schema Model Cards, or query across multiple SQLite databases via DuckDB federation (`db/federated.py`).
 
 ---
 
@@ -34,7 +34,11 @@ flowchart TD
     inspect_env -->|list / list_tables / explain_schema / conversation_qa / failed| respond
     inspect_env -->|needs clarification| clarify[clarify]
     inspect_env -->|interpret| dual_interpret[dual_interpret]
+    inspect_env -->|inspection probe| plan_inspection[plan_inspection]
     inspect_env -->|env ok| planner[planner]
+
+    plan_inspection -->|probe SQL ready| prepare_sandbox
+    plan_inspection -->|failed / next part| respond
 
     dual_interpret --> reconcile_node[reconcile_node]
     reconcile_node -->|needs input| clarify
@@ -80,6 +84,8 @@ flowchart TD
     confirm -->|clarify| clarify
     confirm -->|cancelled / max revisions| respond
 
+    execute_real -->|more subrequests| advance_subrequest[advance_subrequest]
+    advance_subrequest --> intent_check
     execute_real --> respond
     respond --> END([Final Summary & Results])
 ```
@@ -98,7 +104,7 @@ flowchart TD
    - Checks that actual table operations match the current plan step's declared `write_actions`.
    - On failure, feeds the exact error back to `generate_sql` (up to `MAX_SQL_ATTEMPTS = 3`).
 4. **DuckDB OLAP Cache & Sandbox Preview (`prepare_sandbox`, `sandbox_run`, `db/olap_cache.py`):**
-   - **Zero-Copy Read-Only OLAP (`>= 50 MiB`):** Large SQLite files (`tpch_sf1.db`, `movielens_32m.db`) skip sandbox file copying for reads. SQLGlot transpiles queries to DuckDB and runs them against `workspace/.olap_cache/<db>.duckdb` (rebuilt automatically whenever source `size` or `mtime_ns` changes), with transparent fallback to read-only SQLite.
+   - **Zero-Copy Read-Only OLAP (`>= 50 MiB`):** Large SQLite files (e.g. `imdb.db`, `movielens_32m.db`) skip sandbox file copying for reads. SQLGlot transpiles queries to DuckDB and runs them against `workspace/.olap_cache/<db>.duckdb` (rebuilt automatically whenever source `size` or `mtime_ns` changes), with transparent fallback to read-only SQLite.
    - **Write Sandboxing:** For writes/DDL on large DBs (`>= 50 MiB`), `copy_database` uses OS-level `shutil.copyfile` with extended timeouts (`120s`) and stale-sandbox cleanup retry; SQLite online `.backup()` is used when WAL files or locks are present. Runtime errors loop back to `generate_sql` for up to 3 self-healing attempts.
    - **Supabase PostgreSQL:** Runs read queries in a read-only transaction (with a 5-second statement timeout, 2-second lock timeout, and `search_path` pinned to `DB_SCHEMA`). Write previews replay inside a rolled-back transaction to measure affected rows safely.
 5. **Risk Gate & Human-in-the-Loop (`risk_gate`, `confirm`):**
@@ -156,7 +162,7 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 
 ```text
 .
-├── ARCHITECTURE.md         # Detailed 17-node LangGraph, 4-Guardian & OLAP cache guide
+├── ARCHITECTURE.md         # Detailed 18-node LangGraph, 4-Guardian & OLAP cache guide
 ├── firebase.json           # Firebase Hosting config (quarry-db.web.app)
 ├── frontend/               # React + Vite landing page and workspace
 ├── web/                    # FastAPI routes and chat sessions
@@ -166,7 +172,6 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 ├── requirements-dev.txt    # Test dependencies (pytest)
 ├── .env.example            # Example environment configuration
 ├── agent/
-│   ├── argus_analyst.py    # Argus EDA result & follow-up analyst
 │   ├── cli.py              # Interactive terminal CLI
 │   ├── failures.py         # Typed FailureCode / FailureOutcome taxonomy & classification
 │   ├── graph.py            # LangGraph StateGraph wiring and thread helpers
@@ -178,7 +183,7 @@ Set `LLM_FALLBACK_PROVIDERS` (for example, `groq,mistral`) to automatically fall
 │   ├── routing.py          # Conditional edge routing between nodes
 │   ├── schemas.py          # Pydantic schemas for structured LLM outputs
 │   ├── state.py            # AgentState TypedDict and turn initializer
-│   └── nodes/              # 17 graph nodes (intent, inspect_env, dual_interpret, reconcile, planner, etc.)
+│   └── nodes/              # 17 node modules (+ advance_subrequest in graph.py = 18 nodes)
 ├── db/
 │   ├── demo.py             # Built-in retail_demo SQLite generator
 │   ├── discovery.py        # Autonomous cross-database join & entity discovery
