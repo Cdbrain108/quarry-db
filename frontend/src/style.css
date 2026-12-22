@@ -1854,6 +1854,7 @@ main:focus { outline: none; }
 }
 .timeline-play:hover, .timeline-play.is-playing { background: rgba(56, 189, 248, 0.28); color: #e0f2fe; }
 .timeline-step {
+  display: inline-flex; align-items: center; gap: 4px;
   padding: 6px 12px; border-radius: 999px; border: 0; background: transparent;
   color: var(--muted); font: 600 .7rem/1 var(--mono); cursor: pointer; transition: all .2s ease;
 }
@@ -2562,4 +2563,196 @@ html:has(.landing) {
 }
 @media (max-width: 640px) {
   .hero-metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Full mobile responsiveness for Scrollytelling Landing */
+  .site-header { height: 56px; }
+  .scrolly-scene {
+    inset: 0 0 58px;
+    padding: 12px 14px 10px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .scene-discover,
+  .scene-langgraph,
+  .scene-guardians,
+  .scene-about {
+    align-items: start;
+    place-items: start center;
+    padding-top: 16px;
+  }
+  .scene-intro .scene-center {
+    padding-bottom: 52px;
+    gap: 10px;
+  }
+  .scene-center h1,
+  .scene-center h2 {
+    font-size: clamp(1.72rem, 7.6vw, 2.3rem);
+    line-height: 1.08;
+  }
+  .scene-copy { gap: 10px; }
+  .scene-copy h2 {
+    font-size: clamp(1.52rem, 6.8vw, 2.05rem);
+    line-height: 1.08;
+  }
+  .scene-lead {
+    font-size: .86rem;
+    line-height: 1.48;
+  }
+  .scene-grid {
+    gap: 14px;
+    padding-bottom: 8px;
+  }
+  .discover-files { gap: 7px; }
+  .file-pill {
+    padding: 6px 10px;
+    font-size: .68rem;
+  }
+  .discover-canvas,
+  .live-code-card,
+  .olap-bars-card {
+    padding: 13px;
+    border-radius: 15px;
+  }
+  .schema-nodes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .schema-node {
+    padding: 8px 9px;
+    font-size: .66rem;
+    gap: 6px;
+    word-break: break-word;
+  }
+  .schema-wires { height: 42px; margin: 6px 0 4px; }
+  .canvas-caption { font-size: .68rem; }
+  .lg-chain { gap: 6px; }
+  .lg-pill { padding: 5px 9px; font-size: .66rem; }
+  .live-code-head {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+    font-size: .64rem;
+  }
+  .live-code-pre {
+    min-height: 148px;
+    max-height: 220px;
+    padding: 11px;
+    font-size: .66rem;
+    line-height: 1.48;
+  }
+  .guard-checklist { gap: 6px; }
+  .guard-row {
+    padding: 8px 10px;
+    font-size: .69rem;
+    gap: 8px;
+  }
+  .olap-bar-meta { font-size: .68rem; gap: 8px; }
+  .movie-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+  }
+  .movie-actions .button {
+    width: 100%;
+    justify-content: center;
+    padding: 11px 16px;
+    font-size: .9rem;
+  }
+  .swipe-up-cue {
+    bottom: 14px;
+    padding: 8px 14px;
+    font-size: .68rem;
+  }
+
+  /* Scene 05: Crisp text scrim over Gargantua / Endurance on mobile */
+  .scene-launch .scene-center {
+    padding: 20px 16px;
+    border-radius: 22px;
+    width: 100%;
+    max-width: 360px;
+  }
+  :root[data-theme="night"] .scene-launch .scene-center {
+    background: radial-gradient(ellipse 92% 88% at 50% 50%, rgba(4, 7, 16, 0.78) 0%, rgba(4, 7, 16, 0.42) 68%, transparent 100%);
+    backdrop-filter: blur(4px);
+  }
+  .scene-launch-hint {
+    font-size: .64rem;
+    line-height: 1.4;
+  }
+
+  /* Scene 06: Keep Anuj mascot + speech bubble cleanly visible above dock */
+  .about-grid {
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+  .about-copy { gap: 8px; }
+  .about-copy h2 { font-size: clamp(1.5rem, 6.8vw, 1.95rem); }
+  .about-role { font-size: .72rem; margin-top: -2px; }
+  .about-copy .scene-lead { font-size: .8rem; line-height: 1.42; }
+  .about-skills { gap: 5px; }
+  .about-skill-pill { padding: 4px 8px; font-size: .63rem; }
+  .about-contacts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    width: 100%;
+  }
+  .about-contacts .button {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 9px;
+    font-size: .72rem;
+    min-height: 36px;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .about-contacts .button[href^="mailto:"],
+  .about-contacts .button[href*="linkedin"] {
+    grid-column: 1 / -1;
+  }
+  .about-mascot-stage {
+    padding-top: 42px;
+    padding-bottom: 4px;
+  }
+  .about-mascot-hover {
+    width: min(50vw, 168px);
+  }
+  .about-speech-bubble {
+    font-size: .72rem;
+    padding: 6px 12px;
+    min-width: 140px;
+    max-width: min(86vw, 280px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .about-click-hint { font-size: .58rem; }
+  .about-connect-card {
+    top: -6px;
+    width: min(92vw, 310px);
+    padding: 12px 14px;
+  }
+
+  /* Bottom Timeline Scrubber: fit all 6 chapters cleanly with zero cutoff */
+  .scrolly-timeline {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 14px);
+    padding: 4px 6px;
+    gap: 2px;
+    justify-content: center;
+    overflow-x: visible;
+  }
+  .timeline-play { width: 24px; height: 24px; }
+  .timeline-step {
+    padding: 5px 7px;
+    font-size: .62rem;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .timeline-step .timeline-txt { display: none; }
+  .timeline-step.is-active .timeline-txt { display: inline; }
+  .timeline-progress-track { left: 12px; right: 12px; }
 }

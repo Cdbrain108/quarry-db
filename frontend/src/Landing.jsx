@@ -37,12 +37,12 @@ const PILOT_LINES = [
 ];
 
 const CHAPTERS = [
-  { id: 'intro', label: '01 Intro', start: 0.0, target: 0.0, midEnd: 0.15 },
-  { id: 'discover', label: '02 Discover', start: 0.15, target: 0.24, midEnd: 0.34 },
-  { id: 'langgraph', label: '03 LangGraph', start: 0.34, target: 0.43, midEnd: 0.52 },
-  { id: 'guardians', label: '04 Guardians', start: 0.52, target: 0.61, midEnd: 0.70 },
-  { id: 'launch', label: '05 Launch', start: 0.70, target: 0.79, midEnd: 0.87 },
-  { id: 'about', label: '06 About', start: 0.87, target: 0.96, midEnd: 1.01 },
+  { id: 'intro', label: '01 Intro', short: '01', name: 'Intro', start: 0.0, target: 0.0, midEnd: 0.15 },
+  { id: 'discover', label: '02 Discover', short: '02', name: 'Drop', start: 0.15, target: 0.24, midEnd: 0.34 },
+  { id: 'langgraph', label: '03 LangGraph', short: '03', name: 'Graph', start: 0.34, target: 0.43, midEnd: 0.52 },
+  { id: 'guardians', label: '04 Guardians', short: '04', name: 'Guard', start: 0.52, target: 0.61, midEnd: 0.70 },
+  { id: 'launch', label: '05 Launch', short: '05', name: 'Launch', start: 0.70, target: 0.79, midEnd: 0.87 },
+  { id: 'about', label: '06 About', short: '06', name: 'About', start: 0.87, target: 0.96, midEnd: 1.01 },
 ];
 
 const DEMO_SQL = `WITH cust_rev AS (
@@ -803,8 +803,10 @@ export function Landing({ open, theme = 'night', particles = true }) {
                 type="button"
                 className={`timeline-step${idx === chapterIdx ? ' is-active' : ''}`}
                 onClick={() => jumpToProgress(ch.target)}
+                aria-label={ch.label}
               >
-                {ch.label}
+                <span className="timeline-num">{ch.short}</span>
+                <span className="timeline-txt">{ch.label.slice(3)}</span>
               </button>
             ))}
           </nav>

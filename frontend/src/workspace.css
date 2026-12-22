@@ -3633,7 +3633,8 @@
 .anuj-guide-stage {
   position: relative;
   z-index: 1;
-  width: min(820px, 96vw);
+  width: 100%;
+  max-width: 820px;
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);
   gap: 20px;
@@ -3856,9 +3857,243 @@
 .anuj-btn-sm { padding: 7px 13px !important; font-size: .78rem !important; }
 
 @media (max-width: 760px) {
-  .anuj-guide-stage { grid-template-columns: 1fr; text-align: center; justify-items: center; }
-  .anuj-guide-ship { width: 150px; }
-  .anuj-guide-img { width: 150px; }
-  .anuj-guide-bubble { text-align: left; width: 100%; }
+  .anuj-guide-overlay {
+    padding: 12px;
+    align-items: center;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .anuj-guide-stage {
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+    justify-items: center;
+    gap: 10px;
+    margin: auto 0;
+  }
+  .anuj-guide-ship { width: 118px; }
+  .anuj-guide-img { width: 118px; }
+  .anuj-guide-bubble {
+    text-align: left;
+    width: 100%;
+    padding: 16px;
+    gap: 10px;
+    border-radius: 16px;
+  }
+  .anuj-guide-bubble h3 { font-size: 1.08rem; }
+  .anuj-guide-bubble p { font-size: .82rem; }
+  .anuj-guide-foot { gap: 8px; }
+  .anuj-guide-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
   .cinema-card { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  /* Compact mobile topbar — nearly doubles visible workspace area */
+  .top-taskbar { position: relative; }
+  .taskbar-primary {
+    padding: 6px 10px;
+    gap: 6px;
+    min-height: 44px;
+  }
+  .taskbar-left {
+    width: 100%;
+    gap: 5px 6px;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .taskbar-left::-webkit-scrollbar,
+  .taskbar-right::-webkit-scrollbar,
+  .consideration-group::-webkit-scrollbar { display: none; }
+  .taskbar-left > * { flex-shrink: 0; }
+  .status-pill {
+    padding: 3px 7px;
+    font-size: .64rem;
+  }
+  .source-pills { flex-shrink: 0; }
+  .source-pill {
+    padding: 4px 8px;
+    font-size: .69rem;
+    white-space: nowrap;
+  }
+  .db-trigger {
+    height: 30px;
+    padding: 0 8px;
+    font-size: .74rem;
+    max-width: 150px;
+    flex-shrink: 0;
+  }
+  .view-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+  }
+  .view-tab {
+    justify-content: center;
+    height: 29px;
+    padding: 0 6px;
+    font-size: .72rem;
+    white-space: nowrap;
+  }
+  .view-tab span { display: inline !important; }
+  .taskbar-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 3px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .taskbar-right > * { flex-shrink: 0; }
+  .taskbar-right .taskbar-btn,
+  .taskbar-right .icon-button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 5px 6px;
+  }
+  .taskbar-right .btn-label { display: none; }
+
+  /* Single-row horizontally scrollable DB & table pill strips */
+  .taskbar-consideration {
+    padding: 6px 10px 8px;
+    gap: 6px;
+  }
+  .consideration-group {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+  }
+  .consideration-pills {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 5px;
+  }
+  .consideration-tools {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .search-box {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .search-box input {
+    width: 100% !important;
+    min-width: 0;
+    font-size: 16px !important;
+  }
+
+  /* Guest auth banner: clean wrapping, zero button overflow */
+  .guest-auth-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    font-size: .78rem;
+    line-height: 1.4;
+  }
+  .guest-auth-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .guest-auth-banner .micro-btn {
+    white-space: nowrap;
+    height: auto;
+    min-height: 34px;
+    padding: 6px 12px;
+  }
+  .inline-error {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .inline-error .button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Main canvas & Floating Chat Dock */
+  .studio-main {
+    padding: 10px 10px 118px;
+  }
+  .studio-hero,
+  .cinema-spotlight {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .cinema-spotlight-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chat-dock {
+    width: calc(100vw - 12px);
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .chat-drawer {
+    max-height: 66dvh;
+    border-radius: 16px;
+  }
+  .chat-dock.is-tall .chat-drawer {
+    max-height: 82dvh;
+  }
+  .prompt-form {
+    padding: 7px 10px;
+  }
+  .db-popover.schema-dropdown {
+    position: fixed;
+    top: 96px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: 70dvh;
+    z-index: 90;
+  }
+
+  /* Schema Cards Modal & Dialogs on mobile */
+  .schema-cards-dialog,
+  .schema-cards-dialog.is-zoomed {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: 92dvh;
+    padding: 14px !important;
+    gap: 12px;
+  }
+  .sc-modal-head h2 { font-size: 1.15rem; }
+  .sc-sub { font-size: .78rem; }
+  .sc-pair-head { flex-wrap: wrap; gap: 4px 8px; }
+  .sc-pair-total { margin-left: 0; white-space: nowrap; }
+  .sc-pair-grid { grid-template-columns: minmax(0, 1fr); }
+  .sc-meta-left { flex: 1 1 auto; }
+  .sc-kpi-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .sc-kpi {
+    min-width: 0;
+    text-align: center;
+    padding: 7px 4px;
+  }
+  .sc-footer-row { align-items: stretch; }
+  .sc-prompts { flex: 1 1 auto; }
+  .sc-cta-group, .sc-cta-group .button { width: 100%; justify-content: center; }
+  .sessions-drawer,
+  .auth-dialog,
+  .tunnel-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: 90dvh;
+  }
 }

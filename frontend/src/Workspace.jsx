@@ -456,7 +456,7 @@ function WorkspaceSession({
         {!authUser && !authBannerDismissed && (
           <div className="studio-toast guest-auth-banner" role="status">
             <span>Guest session · Sign in with Google to save your chats. Guest history is not saved to an account.</span>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div className="guest-auth-actions">
               <button type="button" className="micro-btn" onClick={() => setAuthOpen(true)}>Sign in with Google</button>
               <button type="button" className="micro-link" onClick={() => setAuthBannerDismissed(true)}>Dismiss</button>
             </div>
