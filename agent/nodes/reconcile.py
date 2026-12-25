@@ -1413,7 +1413,10 @@ def _uses_text_proxy(spec: dict) -> bool:
 _NONCOMPUTABLE_OPTION_RE = re.compile(
     r"not present|no [^.]{0,40}column|no glossary evidence|requiring a new|implicit column|no other [^.]{0,30}source|"
     r"not (?:found |available |existing )?in (?:the )?(?:provided |database )?schema|"
-    r"absent from (?:the )?schema|none exists in (?:the )?schema|no [^.]{0,30}evidence", re.I)
+    r"absent from (?:the )?schema|none exists in (?:the )?schema|no [^.]{0,30}evidence|"
+    r"^\s*(?:clarify|ask\s+(?:the\s+)?user|confirm\s+with\s+(?:the\s+)?user|request\s+clarification|prompt\s+(?:the\s+)?user)\b",
+    re.I,
+)
 
 
 def _computable_options(options) -> list[str]:
@@ -2775,7 +2778,9 @@ def _normalize_candidate_spec(spec: dict | None, schema: dict) -> dict | None:
 
 
 _TIE_UNKNOWN_TERM_RE = re.compile(
-    r"^tie(?:s|[- ]?break(?:ing|er|ers)?|[- ]?polic(?:y|ies))?(?:\s+(?:for|at|on|in|handling|policy)\b.*)?$",
+    r"^tie(?:s|d|[- ]?break(?:ing|er|ers)?|[- ]?polic(?:y|ies))?"
+    r"(?:\s+(?:for|at|on|in|handling|policy|policies|rule|rules|behavior|resolution)\b.*"
+    r"|\s+[\w-]+(?:\s+[\w-]+){0,3}\s+(?:handling|policy|policies|rule|rules|behavior|resolution|break(?:ing|er|ers)?)\b.*)?$",
     re.I,
 )
 _SINGLE_ENTITY_TERM_RE = re.compile(r"^single\s+\w+$", re.I)
@@ -2798,7 +2803,7 @@ def _is_tie_policy_unknown(unknown: dict | None, *, allow_single: bool = True) -
     if not isinstance(unknown, dict):
         return False
     term = " ".join(str(unknown.get("term") or "").split())
-    options = [str(o).strip() for o in (unknown.get("options") or []) if str(o).strip()]
+    options = [o.strip() for o in _computable_options(unknown.get("options") or []) if o.strip()]
     term_ok = bool(_TIE_UNKNOWN_TERM_RE.match(term)) or (allow_single and bool(_SINGLE_ENTITY_TERM_RE.match(term)))
     return bool(
         len(options) == 2
@@ -2806,6 +2811,54 @@ def _is_tie_policy_unknown(unknown: dict | None, *, allow_single: bool = True) -
         and any(_TIE_UNKNOWN_OPT_RE.search(o) for o in options)
         and any(_TIE_LIMIT_OPT_RE.search(o) for o in options)
     )
+
+
+def _desc_count_ranking_inclusion_equivalent(a: dict, b: dict, request: str, schema: dict | None) -> bool:
+    """Return True when matched_only vs include_unmatched cannot change a descending count top-N ranking.
+
+    For any non-empty relation, unmatched entities carry count 0 and sort strictly after every
+    matched entity under ORDER BY <count> DESC LIMIT k (k >= 1), unless the user or a HAVING
+    clause explicitly asks for zero/unmatched rows.
+    """
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    if {str(a.get("inclusion_policy") or "matched_only").strip().casefold(),
+        str(b.get("inclusion_policy") or "matched_only").strip().casefold()} != {"matched_only", "include_unmatched"}:
+        return False
+    if requests_include_unmatched(request or "") or re.search(
+        r"\b(?:zero|no\s+matching|never|without|missing|unmatched)\b", request or "", re.I
+    ):
+        return False
+    lim_a, lim_b = a.get("limit"), b.get("limit")
+    if not (isinstance(lim_a, int) and not isinstance(lim_a, bool) and lim_a >= 1 and lim_a == lim_b):
+        return False
+    ent_a, ent_b = _norm_entity(a.get("entity"), schema), _norm_entity(b.get("entity"), schema)
+    if not ent_a or ent_a != ent_b:
+        return False
+    a_matched = {**a, "inclusion_policy": "matched_only"}
+    b_matched = {**b, "inclusion_policy": "matched_only"}
+    ma, mb = _material_measures(a_matched, schema), _material_measures(b_matched, schema)
+    if not ma or ma != mb or not all(m[0] in {"COUNT", "COUNT_ENTITY", "COUNT_DISTINCT"} for m in ma):
+        return False
+    # Reject any HAVING predicate that could admit zero-count unmatched rows.
+    for s in (a, b):
+        for h in (s.get("having") or []):
+            op = str((h or {}).get("operator") or "").strip()
+            val = (h or {}).get("threshold")
+            if val is None:
+                val = (h or {}).get("value")
+            if op in {"=", "<=", "<", "between", "BETWEEN"}:
+                try:
+                    if float(val) <= 0:
+                        return False
+                except (TypeError, ValueError):
+                    return False
+    # Under matched_only normalization, both readers must share identical DESC ordering.
+    ob_a = [_norm_order_item(item, a_matched, schema) for item in (a.get("order_by") or [])]
+    ob_b = [_norm_order_item(item, b_matched, schema) for item in (b.get("order_by") or [])]
+    if not ob_a or ob_a != ob_b or not ob_a[0].endswith(" desc"):
+        return False
+    return True
 
 
 def _has_unranked_spurious_all_ties(spec_dict: dict | None, request: str) -> bool:
@@ -3702,6 +3755,8 @@ def reconcile_node(state: dict) -> dict:
         _unknowns = [u for s in readers for u in (s.get('unknowns') or [])]
         _grounded_diffs = diff_specs(interp_a, interp_b, schema, group_keys=group_keys)
         _fields = {d.field for d in _grounded_diffs}
+        if _fields <= {"inclusion_policy", "order_by"} and "inclusion_policy" in _fields and _desc_count_ranking_inclusion_equivalent(interp_a, interp_b, request, schema):
+            _fields = set()
         if (not _fields and len(_unknowns) == 1 and config.NEW_FLOW
                 and (winner := _explicit_single_winner(readers, _unknowns[0], request, schema))):
             # Do not route an unresolved question into an unconstrained planner.
@@ -3717,8 +3772,8 @@ def reconcile_node(state: dict) -> dict:
                       and not any(a.get("changes_rows") for a in (s.get("assumptions") or []))
                       for s in readers)):
             _tie_entity = resolve_table_name(readers[0].get("entity"), schema)
-            _dirs = re.findall(r"\b(highest|lowest|largest|smallest|greatest)\b", request or "", re.I)
-            _dir_want = ("asc" if _dirs[0].casefold() in {"lowest", "smallest"} else "desc") if len(_dirs) == 1 else ""
+            _dirs = re.findall(r"\b(highest|most|lowest|fewest|(?<!at\s)least|largest|smallest|greatest)\b", request or "", re.I)
+            _dir_want = ("asc" if _dirs[0].casefold() in {"lowest", "smallest", "fewest", "least"} else "desc") if len(_dirs) == 1 else ""
             _dirs_ok = (not _dirs) or (len(_dirs) == 1 and all(
                 _norm_order_item(s["order_by"][0], s, schema).endswith(" " + _dir_want) for s in readers
             ))
@@ -3727,7 +3782,14 @@ def reconcile_node(state: dict) -> dict:
                     _preferred_spec({**interp_a, "unknowns": []}, {**interp_b, "unknowns": []}, schema)
                     if len(readers) >= 2 else {**readers[0], "unknowns": []}
                 )
-                unverified_choice = rec
+                # Prefer matched_only when readers only differed on DESC-count inclusion_policy.
+                if _desc_count_ranking_inclusion_equivalent(interp_a, interp_b, request, schema):
+                    _m_pref = next(
+                        (s for s in readers if str(s.get("inclusion_policy") or "matched_only").strip().casefold() == "matched_only"),
+                        None,
+                    )
+                    if _m_pref is not None:
+                        _chosen_tie = {**_m_pref, "unknowns": []}
                 rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_chosen_tie))
         if (rec.decision == "ask_user" and 1 <= len(_unknowns) <= 2 and "tie_policy" in _fields
                 and _fields <= {"tie_policy", "measures", "order_by"}
@@ -3847,6 +3909,11 @@ def reconcile_node(state: dict) -> dict:
         elif (_diffs_set <= {"inclusion_policy"} and _ent_a and _ent_a == _ent_b and _ma == _mb
               and ((state.get("prior_run") or {}).get("spec") or {}).get("inclusion_policy") == "include_unmatched"):
             _inc_pref = next((s for s in readers if s.get("inclusion_policy") == "include_unmatched"), None)
+            if _inc_pref is not None:
+                rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_inc_pref))
+        elif (_diffs_set <= {"inclusion_policy", "order_by"} and "inclusion_policy" in _diffs_set
+              and _desc_count_ranking_inclusion_equivalent(interp_a, interp_b, request, schema)):
+            _inc_pref = next((s for s in readers if str(s.get("inclusion_policy") or "matched_only").strip().casefold() == "matched_only"), None)
             if _inc_pref is not None:
                 rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_inc_pref))
         elif (_diffs_set <= {"measures"} and _ent_a and _ent_a == _ent_b

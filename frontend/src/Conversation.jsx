@@ -95,12 +95,13 @@ const Message = memo(function Message({ message, sessionId, lastRun }) {
   }, [expanded, run, sessionId, message.run_id]);
   const execStatus = message.execution_status || matchingRun?.execution_status;
   const isNeedsClarify = message.stop_reason === 'clarification_needed';
-  const isAbstained = execStatus === 'cannot_answer' && !isNeedsClarify;
+  const isDeadlineTimeout = message.stop_reason === 'budget_deadline';
+  const isAbstained = execStatus === 'cannot_answer' && !isNeedsClarify && !isDeadlineTimeout;
   const isWarming = message.stop_reason === 'snapshot_warming';
   const isZeroRow = execStatus === 'zero_row_success';
   const isTruncated = execStatus === 'truncated_preview';
   const isCancelled = execStatus === 'cancelled' || message.status === 'cancelled';
-  const isExecutionFailed = !isCancelled && !isAbstained && !isNeedsClarify && (execStatus === 'execution_failed' || message.status === 'failed');
+  const isExecutionFailed = !isCancelled && !isAbstained && !isNeedsClarify && (isDeadlineTimeout || execStatus === 'execution_failed' || message.status === 'failed');
 
   const fullSets = run?.result_sets?.filter(rs => rs.columns?.length) ?? [];
   const previews = message.result_previews ?? fullSets.map(rs => ({ ...rs, rows: rs.rows.slice(0, 6) }));
