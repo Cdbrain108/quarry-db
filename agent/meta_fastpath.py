@@ -70,11 +70,12 @@ _DISTINCT_VALUES_RE = re.compile(
 
 
 _SCHEMA_OVERVIEW_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:(?:what(?:\s+is|\s+are|'s)|show(?:\s+me)?|display|list|describe|explain|give(?:\s+me)?)\s+)?"
+    r"^\s*(?:please\s+)?(?:(?:what(?:\s+is|\s+are|'s)?|which|show(?:\s+me)?|display|list|describe|explain|give(?:\s+me)?)\s+)?"
     r"(?:an?\s+|the\s+|this\s+|our\s+|my\s+)?"
     r"(?:database\s+)?(?:schema|structure|layout|erd|diagram|"
     r"(?:primary|foreign)\s+keys?|keys?|relationships?|tables?)"
-    r"(?:\s+(?:and|,)\s+(?:schema|structure|layout|columns?|tables?|keys?|primary\s+keys?|foreign\s+keys?|relationships?|indexes?|constraints?))*"
+    r"(?:(?:\s+and\s+|,\s*(?:and\s+)?)(?:schema|structure|layout|columns?|tables?|keys?|primary\s+keys?|foreign\s+keys?|relationships?|indexes?|constraints?))*"
+    r"(?:\s+(?:are|exist))?"
     r"(?:\s+(?:of|for|in)\s+(?:the\s+|this\s+|that\s+|my\s+|our\s+)?(?:[`\"']?[A-Za-z_]\w*[`\"']?(?:\s+(?:database|db|dataset|schema))?|(?:database|db|dataset|schema)))?"
     r"\s*[.?!]*\s*$",
     re.I,

@@ -1263,9 +1263,32 @@ def _matched_parent_group(spec, other, schema, state):
     return rebound
 
 
+def _canonicalize_int_bounds(schema, filters):
+    """Canonicalize strict integer bounds (col > N -> col >= N+1, col < N -> col <= N-1)."""
+    if not schema:
+        return filters
+    tables = {t.casefold(): t for t in schema}
+    out = []
+    for t, c, op, val in filters:
+        if op in {">", "<"} and re.fullmatch(r"-?\d+", val) and (actual := tables.get(t)):
+            ctype = next(
+                (str(x.get("type") or "").upper() for x in (schema[actual].get("columns") or []) if str(x.get("name") or "").casefold() == c),
+                "",
+            )
+            if any(tok in ctype for tok in ("INT",)):
+                n = int(val)
+                if op == ">":
+                    op, val = ">=", str(n + 1)
+                else:
+                    op, val = "<=", str(n - 1)
+        out.append((t, c, op, val))
+    return sorted(out)
+
+
 def _drop_proven_not_null(spec, schema, filters):
     """P1: in a matched_only reading, a NOT NULL test on a schema-proven NOT NULL
     column (e.g. an INTEGER PK) cannot change rows; drop it before diffing."""
+    filters = _canonicalize_int_bounds(schema, filters)
     if not schema or str(spec.get("inclusion_policy") or "matched_only").strip().casefold() != "matched_only":
         return filters
     tables = {t.casefold(): t for t in schema}
@@ -3932,19 +3955,33 @@ def reconcile_node(state: dict) -> dict:
         elif (_diffs_set <= {"filters", "tables_needed"} and _ent_a and _ent_a == _ent_b and _ma == _mb
               and isinstance(state.get("prior_run"), dict)
               and (_SUBREQUEST_ANAPHOR_RE.search(request or "") or state.get("resolved_filters"))):
-            # On an anaphoric follow-up, if one reader bound grounded prior_turn filters matching
-            # actual values from prior_run.result_bindings.sample_rows and the other simply dropped
-            # the pronoun reference (keeping no conflicting non-prior filter), keep the grounded reader.
+            # On an anaphoric follow-up, if one reader bound grounded prior-turn filters matching
+            # actual values from prior_run.result_bindings.sample_rows (even if it omitted
+            # origin='prior_turn') and the other simply dropped the pronoun reference (keeping no
+            # conflicting non-prior filter), keep the grounded reader.
             _bindings = (state["prior_run"].get("result_bindings") or {})
             _sample_vals = {
                 str(v).strip().casefold()
                 for row in (_bindings.get("sample_rows") or [])
                 if isinstance(row, dict)
                 for v in row.values()
-                if v is not None
+                if v is not None and str(v).strip()
             }
-            _pt_a = [f for f in (interp_a.get("filters") or []) if f.get("origin") == "prior_turn"]
-            _pt_b = [f for f in (interp_b.get("filters") or []) if f.get("origin") == "prior_turn"]
+            _req_cf = (request or "").casefold()
+
+            def _is_prior_bound(flt: dict) -> bool:
+                if flt.get("origin") == "prior_turn":
+                    return True
+                val_cf = str(flt.get("value") or "").strip().casefold()
+                return bool(
+                    str(flt.get("operator") or "").casefold() == "="
+                    and val_cf
+                    and val_cf in _sample_vals
+                    and val_cf not in _req_cf
+                )
+
+            _pt_a = [f for f in (interp_a.get("filters") or []) if _is_prior_bound(f)]
+            _pt_b = [f for f in (interp_b.get("filters") or []) if _is_prior_bound(f)]
             if bool(_pt_a) != bool(_pt_b) and _sample_vals:
                 _pt_rich, _pt_poor = (interp_a, interp_b) if _pt_a else (interp_b, interp_a)
                 _pt_filters = _pt_a or _pt_b
@@ -3957,6 +3994,24 @@ def reconcile_node(state: dict) -> dict:
                 _rich_eff = set(_effective_filters(_pt_rich))
                 if _pt_vals_ok and _poor_eff <= _rich_eff:
                     rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_pt_rich))
+        elif (_diffs_set == {"filters"} and _ent_a and _ent_a == _ent_b and _ma and _ma == _mb
+              and isinstance(interp_a.get("limit"), int) and not isinstance(interp_a.get("limit"), bool)
+              and interp_a.get("limit") >= 1 and interp_a.get("limit") == interp_b.get("limit")):
+            # Redundant NOT NULL on a NULL-ignoring aggregate column (AVG/SUM/MIN/MAX) cannot
+            # alter non-null top-N DESC rankings.
+            _null_ignoring = {
+                (t, c) for agg, t, c, _ in _ma
+                if agg in {"AVG", "SUM", "MIN", "MAX", "MEDIAN", "STDDEV"} and t and c
+            }
+            _fa_eff = set(_drop_proven_not_null(interp_a, schema, _effective_filters(interp_a)))
+            _fb_eff = set(_drop_proven_not_null(interp_b, schema, _effective_filters(interp_b)))
+            _sym = _fa_eff ^ _fb_eff
+            if _null_ignoring and _sym and all(op == "not_null" and (t, c) in _null_ignoring for t, c, op, _ in _sym):
+                _ob_a = [_norm_order_item(o, interp_a, schema) for o in (interp_a.get("order_by") or [])]
+                _ob_b = [_norm_order_item(o, interp_b, schema) for o in (interp_b.get("order_by") or [])]
+                if _ob_a and _ob_a == _ob_b and _ob_a[0].endswith(" desc"):
+                    _clean_pref = interp_a if len(_fa_eff) <= len(_fb_eff) else interp_b
+                    rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_clean_pref))
         elif (_diffs_set <= {"limit", "tie_policy"} and _ent_a and _ent_a == _ent_b
               and _ma == _mb and not _ga != _gb
               and {interp_a.get("limit"), interp_b.get("limit")} == {None, 1}
