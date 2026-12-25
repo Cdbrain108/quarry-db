@@ -34,6 +34,7 @@ export function TopTaskbar({
   onUpload,
   onSample,
   loading,
+  catalogPending = false,
   locked,
   idle,
   theme,
@@ -136,7 +137,7 @@ export function TopTaskbar({
               aria-haspopup="dialog"
             >
               <Database size={14} />
-              <span className="db-trigger-name">{activeDb || (catalogDatabases.length ? 'Browse Schemas' : 'No databases')}</span>
+              <span className="db-trigger-name">{activeDb || (catalogDatabases.length ? 'Browse Schemas' : catalogPending ? 'Loading…' : 'No databases')}</span>
               {catalogDatabases.length > 0 && (
                 <span className="db-trigger-count">{catalogDatabases.length}</span>
               )}
@@ -153,10 +154,16 @@ export function TopTaskbar({
                 </div>
                 {catalogDatabases.length === 0 ? (
                   <div className="db-popover-empty">
-                    <p>No databases in workspace yet.</p>
-                    <button type="button" className="button primary" onClick={() => { setDbMenuOpen(false); onSample(false); }}>
-                      Load sample database
-                    </button>
+                    {catalogPending ? (
+                      <p>Inspecting databases and schemas…</p>
+                    ) : (
+                      <>
+                        <p>No databases in workspace yet.</p>
+                        <button type="button" className="button primary" onClick={() => { setDbMenuOpen(false); onSample(false); }}>
+                          Load sample database
+                        </button>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <div className="schema-tree-list">
@@ -393,9 +400,13 @@ export function TopTaskbar({
               );
             })}
             {catalogDatabases.length === 0 && (
-              <button type="button" className="micro-pill-action" disabled={locked} onClick={() => onSample(false)}>
-                <Sparkles size={12} /> Load retail_demo
-              </button>
+              catalogPending ? (
+                <span className="micro-pill-action" role="status">Loading…</span>
+              ) : (
+                <button type="button" className="micro-pill-action" disabled={locked} onClick={() => onSample(false)}>
+                  <Sparkles size={12} /> Load retail_demo
+                </button>
+              )
             )}
           </div>
         </div>

@@ -67,9 +67,11 @@ function WorkspaceSession({
   const [connected, setConnected] = useState(false);
   const [sessionsList, setSessionsList] = useState([]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [catalogData, setCatalogData] = useState(null);
+  const [catalogData, setCatalogData] = useState(() => (
+    cachedInit?.catalogData?.databases?.length ? cachedInit.catalogData : null
+  ));
   const [version, setVersion] = useState(0);
-  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -104,9 +106,12 @@ function WorkspaceSession({
   const busy = session?.busy;
   const idle = connected && !!session && !busy && !changing;
   const locked = !idle || !!session?.pending;
-  const catalogDatabases = catalogData?.backend === backend ? sortCatalogDatabases(catalogData?.databases ?? []) : [];
-  const crossDbLinks = catalogData?.backend === backend ? (catalogData?.cross_db_links ?? []) : [];
-  const sourceUnavailable = activeDb && catalogData?.backend === backend && !catalogDatabases.some(db => db.name === activeDb);
+  const effectiveBackend = backend ?? catalogData?.backend;
+  const catalogReady = Boolean(catalogData && catalogData.backend === effectiveBackend);
+  const catalogDatabases = catalogReady ? sortCatalogDatabases(catalogData?.databases ?? []) : [];
+  const crossDbLinks = catalogReady ? (catalogData?.cross_db_links ?? []) : [];
+  const catalogPending = !error && (!connected || (catalogLoading && !catalogReady) || (!catalogReady && !catalogError));
+  const sourceUnavailable = activeDb && backend && catalogData?.backend === backend && !catalogDatabases.some(db => db.name === activeDb);
   const refresh = () => setVersion(value => value + 1);
 
   useEffect(() => {
@@ -141,8 +146,9 @@ function WorkspaceSession({
       sessionId: id,
       viewTab,
       selectedContext,
+      catalogData: catalogData?.backend === backend ? catalogData : undefined,
     }, owner);
-  }, [id, connected, viewTab, selectedContext, owner]);
+  }, [id, connected, viewTab, selectedContext, catalogData, backend, owner]);
 
   useEffect(() => {
     let active = true;
@@ -165,7 +171,7 @@ function WorkspaceSession({
   useEffect(() => {
     if (!id || !connected) return;
     const controller = new AbortController();
-    if (!catalogData) setCatalogLoading(true);
+    setCatalogLoading(true);
     setCatalogError('');
     api('/explorer/catalog', { id, owner, signal: controller.signal, timeoutMs: 20000 })
       .then(data => {
@@ -438,6 +444,7 @@ function WorkspaceSession({
         onUpload={() => setUpload(true)}
         onSample={sample}
         loading={catalogLoading}
+        catalogPending={catalogPending}
         locked={locked}
         idle={idle}
         theme={theme}
@@ -471,7 +478,7 @@ function WorkspaceSession({
           </div>
         )}
         {!session && !error && (
-          <p className="studio-toast muted" role="status">Connecting to local Quarry workspace…</p>
+          <p className="studio-toast muted" role="status">Connecting to Quarry workspace…</p>
         )}
         {notice && (
           <div className="studio-toast notice" role="status">
@@ -489,7 +496,7 @@ function WorkspaceSession({
           session={session}
           catalogDatabases={catalogDatabases}
           crossDbLinks={crossDbLinks}
-          loading={catalogLoading}
+          loading={catalogPending || (catalogLoading && catalogDatabases.length === 0)}
           error={catalogError}
           refresh={refresh}
           viewTab={viewTab}
