@@ -3607,7 +3607,14 @@ def reconcile_node(state: dict) -> dict:
         # grounding stage, so diff_specs never sees it. Request-stated sizes
         # (top/first/limit N) survive untouched and still diff.
         _ground_entity = resolve_table_name(spec.get('entity'), schema)
+        _prior_lim_keep = ((state.get('prior_run') or {}).get('spec') or {}).get('limit')
+        _keeps_prior_lim = bool(
+            isinstance(_prior_lim_keep, int) and not isinstance(_prior_lim_keep, bool)
+            and _prior_lim_keep >= 1 and spec.get('limit') == _prior_lim_keep
+            and not re.search(r'\b(?:all|every|without\s+limit|no\s+limit)\b', request or '', re.I)
+        )
         if (spec.get('limit') is not None and spec.get('limit') != 1 and not spec.get('having')
+                and not _keeps_prior_lim
                 and _ground_entity
                 and _request_shape(request, schema, _ground_entity, table_name_forms(_ground_entity))[2] is None):
             spec = {**spec, 'limit': None}
@@ -4012,6 +4019,14 @@ def reconcile_node(state: dict) -> dict:
                 if _ob_a and _ob_a == _ob_b and _ob_a[0].endswith(" desc"):
                     _clean_pref = interp_a if len(_fa_eff) <= len(_fb_eff) else interp_b
                     rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_clean_pref))
+        elif (_diffs_set == {"limit"} and _ent_a and _ent_a == _ent_b and _ma == _mb
+              and isinstance(state.get("prior_run"), dict)):
+            _prior_lim = (state["prior_run"].get("spec") or {}).get("limit")
+            if (isinstance(_prior_lim, int) and not isinstance(_prior_lim, bool) and _prior_lim >= 1
+                    and {interp_a.get("limit"), interp_b.get("limit")} == {_prior_lim, None}
+                    and not re.search(r"\b(?:all|every|without\s+limit|no\s+limit)\b", request or "", re.I)):
+                _lim_pref = interp_a if interp_a.get("limit") == _prior_lim else interp_b
+                rec = Reconciliation(decision="continue", final_spec=TaskSpec.model_validate(_lim_pref))
         elif (_diffs_set <= {"limit", "tie_policy"} and _ent_a and _ent_a == _ent_b
               and _ma == _mb and not _ga != _gb
               and {interp_a.get("limit"), interp_b.get("limit")} == {None, 1}

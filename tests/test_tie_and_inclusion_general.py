@@ -265,3 +265,21 @@ def test_anaphoric_prior_binding_recognized_even_without_origin_tag():
     assert out.get("spec") is not None
     assert len(out["spec"]["filters"]) == 1
     assert out["spec"]["filters"][0]["value"] == "Ada Lovelace"
+
+
+def test_filter_followup_preserves_prior_limit_when_one_reader_drops_it():
+    state = new_turn_state("now only articles after 2020", None)
+    base = _author_spec(inclusion_policy="matched_only", limit=5)
+    filt = [{"column": {"table": "articles", "column": "article_id"}, "operator": ">", "value": "100", "origin": "user_words"}]
+    with_lim = {**base, "limit": 5, "filters": filt}
+    dropped_lim = {**base, "limit": None, "filters": filt}
+    state.update(
+        intent="data_question", backend="sqlite", target_db="pub", env_status="ok",
+        schema=AUTHORS_SCHEMA, live_schema=AUTHORS_SCHEMA,
+        interp_a=with_lim, interp_b=dropped_lim,
+        prior_run={"spec": {**base, "limit": 5}},
+    )
+    out = reconcile_node(state)
+    assert not out.get("questions"), f"Unexpected clarification: {out.get('questions')}"
+    assert out.get("spec") is not None
+    assert out["spec"]["limit"] == 5
